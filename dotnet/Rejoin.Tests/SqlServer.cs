@@ -1,5 +1,6 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Rejoin.Data;
 using Rejoin.Tests;
 using Testcontainers.MsSql;
@@ -28,25 +29,23 @@ public sealed class SqlServerFixture : IAsyncDisposable
     }
 }
 
-// A fresh, migrated database for each test class that uses it as a class fixture.
+// A fresh database, made by the same scripts, for each test class that uses it as a class fixture.
 public sealed class DatabaseFixture(SqlServerFixture server) : IAsyncLifetime
 {
     private readonly string _database = $"Test{Guid.NewGuid():N}";
 
     private string _server = "";
 
-    public RejoinDbContext CreateContext()
-    {
-        var connection = new SqlConnectionStringBuilder(_server) { InitialCatalog = _database };
-        return new RejoinDbContext(
-            new DbContextOptionsBuilder<RejoinDbContext>().UseSqlServer(connection.ConnectionString).Options);
-    }
+    public string ConnectionString =>
+        new SqlConnectionStringBuilder(_server) { InitialCatalog = _database }.ConnectionString;
+
+    public RejoinDbContext CreateContext() =>
+        new(new DbContextOptionsBuilder<RejoinDbContext>().UseSqlServer(ConnectionString).Options);
 
     public async ValueTask InitializeAsync()
     {
         _server = await server.StartAsync();
-        await using var db = CreateContext();
-        await db.Database.MigrateAsync();
+        DatabaseUpgrade.Run(ConnectionString, NullLogger.Instance);
     }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;

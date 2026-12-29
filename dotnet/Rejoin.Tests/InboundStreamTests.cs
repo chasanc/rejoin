@@ -200,7 +200,7 @@ public class InboundStreamTests(SqlServerFixture server) : IAsyncLifetime
         await Until(async () =>
         {
             await using var db = _database.CreateContext();
-            return (await db.StreamState.SingleOrDefaultAsync(Cancel))?.ReplayId is [var id] && id == expected;
+            return (await db.StreamStates.SingleOrDefaultAsync(Cancel))?.ReplayId is [var id] && id == expected;
         });
     }
 

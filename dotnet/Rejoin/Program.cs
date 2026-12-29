@@ -40,16 +40,17 @@ builder.Services.AddRazorPages();
 
 var app = builder.Build();
 
-await using (var scope = app.Services.CreateAsyncScope())
+// Before the scripts, because compare changes nothing. The server and the worker only start with Run.
+if (args is ["compare"])
 {
-    var db = scope.ServiceProvider.GetRequiredService<RejoinDbContext>();
-    // Before the migration, because compare changes nothing. The server and the worker only start with Run.
-    if (args is ["compare"])
-        return await CompareCommand.RunAsync(
-            app.Services.GetRequiredService<SalesforceClient>(), db, CancellationToken.None);
-
-    await db.Database.MigrateAsync();
+    await using var scope = app.Services.CreateAsyncScope();
+    return await CompareCommand.RunAsync(
+        app.Services.GetRequiredService<SalesforceClient>(),
+        scope.ServiceProvider.GetRequiredService<RejoinDbContext>(),
+        CancellationToken.None);
 }
+
+DatabaseUpgrade.Run(connectionString, app.Logger);
 
 app.MapRazorPages();
 app.Run();

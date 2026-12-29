@@ -14,7 +14,7 @@ public class IndexModel(RejoinDbContext db, InboundStatus status, ILogger<IndexM
     public int Certifications { get; private set; }
 
     // Newest first.
-    public List<ChangeLogEntry> Changes { get; private set; } = [];
+    public List<ChangeLog> Changes { get; private set; } = [];
 
     public async Task OnGetAsync(CancellationToken cancel)
     {
@@ -23,7 +23,7 @@ public class IndexModel(RejoinDbContext db, InboundStatus status, ILogger<IndexM
         {
             Members = await db.Members.CountAsync(m => !m.IsDeleted, cancel);
             Certifications = await db.Certifications.CountAsync(c => !c.IsDeleted, cancel);
-            Changes = await db.ChangeLog.OrderByDescending(c => c.Id).Take(20).ToListAsync(cancel);
+            Changes = await db.ChangeLogs.OrderByDescending(c => c.Id).Take(20).ToListAsync(cancel);
             DatabaseRead = true;
         }
         // The page is where a broken database must show, so it opens anyway.
@@ -37,7 +37,7 @@ public class IndexModel(RejoinDbContext db, InboundStatus status, ILogger<IndexM
         time.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture);
 
     // From the commit in Salesforce to the row in SQL Server.
-    public static string Delay(ChangeLogEntry change)
+    public static string Delay(ChangeLog change)
     {
         var delay = change.AppliedAt - change.CommittedAt;
         return delay.TotalMinutes < 1

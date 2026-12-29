@@ -16,7 +16,7 @@ public sealed class ChangeApplier(
                 ",", change.ChangedFields.Where(f => f is not ("LastModifiedDate" or "LastModifiedById")));
             foreach (var id in change.RecordIds.Distinct())
             {
-                if (await db.ChangeLog.AnyAsync(c => c.ReplayId == replayId && c.RecordId == id, cancel))
+                if (await db.ChangeLogs.AnyAsync(c => c.ReplayId == replayId && c.RecordId == id, cancel))
                     continue;
 
                 if (change.Entity == "Contact")
@@ -24,7 +24,7 @@ public sealed class ChangeApplier(
                 else
                     await ApplyCertificationAsync(id, change);
 
-                db.ChangeLog.Add(new ChangeLogEntry
+                db.ChangeLogs.Add(new ChangeLog
                 {
                     ReplayId = replayId,
                     RecordId = id,
@@ -42,8 +42,8 @@ public sealed class ChangeApplier(
     // Also saves whatever else is waiting in the context.
     public static async Task SaveReplayIdAsync(RejoinDbContext db, byte[] replayId, CancellationToken cancel)
     {
-        var state = await db.StreamState.FindAsync([PubSubClient.Topic], cancel)
-            ?? db.StreamState.Add(new StreamState { Topic = PubSubClient.Topic }).Entity;
+        var state = await db.StreamStates.FindAsync([PubSubClient.Topic], cancel)
+            ?? db.StreamStates.Add(new StreamState { Topic = PubSubClient.Topic }).Entity;
         state.ReplayId = replayId;
         await db.SaveChangesAsync(cancel);
     }

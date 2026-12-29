@@ -39,7 +39,7 @@ public class StatusPageTests(SqlServerFixture server) : IAsyncLifetime
             db.Members.AddRange(Member(1, deleted: false), Member(2, deleted: true));
             for (var i = 1; i <= 25; i++)
             {
-                db.ChangeLog.Add(new ChangeLogEntry
+                db.ChangeLogs.Add(new ChangeLog
                 {
                     ReplayId = [(byte)i],
                     RecordId = Invented.Contact(1).Id,

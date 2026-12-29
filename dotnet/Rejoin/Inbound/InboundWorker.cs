@@ -56,7 +56,7 @@ public sealed class InboundWorker(
         await using (var scope = scopes.CreateAsyncScope())
         {
             var db = Database(scope);
-            replayId = (await db.StreamState.SingleOrDefaultAsync(s => s.Topic == PubSubClient.Topic, cancel))?.ReplayId;
+            replayId = (await db.StreamStates.SingleOrDefaultAsync(s => s.Topic == PubSubClient.Topic, cancel))?.ReplayId;
             if (replayId is null)
             {
                 status.Set(InboundPhase.Copying);

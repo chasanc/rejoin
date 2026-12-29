@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Writes dotnet/Rejoin/Data/Entities/ again from the database in rejoin-db.
+# After a new script in database/: start the service once so that it runs, then run this.
+set -euo pipefail
+cd "$(dirname "$0")/../dotnet"
+
+dotnet tool restore > /dev/null
+# Built before the old files go, so that the tool can run without compiling them again.
+dotnet build Rejoin
+rm -f Rejoin/Data/Entities/*.cs
+# A new table needs its own --table line. Without the list, DbUp's SchemaVersions would get an entity too.
+dotnet ef dbcontext scaffold Name=ConnectionStrings:Rejoin Microsoft.EntityFrameworkCore.SqlServer \
+  --project Rejoin --no-build --no-onconfiguring \
+  --context RejoinDbContext --output-dir Data/Entities --namespace Rejoin.Data \
+  --table Members \
+  --table Certifications \
+  --table ChangeLog \
+  --table StreamState

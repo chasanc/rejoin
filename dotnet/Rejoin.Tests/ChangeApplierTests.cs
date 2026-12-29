@@ -272,15 +272,15 @@ public class ChangeApplierTests(SqlServerFixture server) : IAsyncLifetime
         return await db.Certifications.SingleAsync(c => c.SalesforceId == CertificationId, Cancel);
     }
 
-    private async Task<List<ChangeLogEntry>> Log()
+    private async Task<List<ChangeLog>> Log()
     {
         await using var db = _database.CreateContext();
-        return await db.ChangeLog.ToListAsync(Cancel);
+        return await db.ChangeLogs.ToListAsync(Cancel);
     }
 
     private async Task<byte[]?> ReplayId()
     {
         await using var db = _database.CreateContext();
-        return (await db.StreamState.SingleAsync(Cancel)).ReplayId;
+        return (await db.StreamStates.SingleAsync(Cancel)).ReplayId;
     }
 }
