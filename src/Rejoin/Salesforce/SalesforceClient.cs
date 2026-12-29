@@ -18,6 +18,13 @@ public sealed class SalesforceClient(HttpClient http, string loginUrl, string cl
     // The same as sourceApiVersion in sfdx-project.json.
     private const string ApiVersion = "68.0";
 
+    private const string ContactQuery =
+        "SELECT Id, FirstName, LastName, Email, MailingCountry, SystemModstamp FROM Contact";
+
+    private const string CertificationQuery =
+        "SELECT Id, Name, Member__c, Certificate_Type__c, Issued_On__c, Status__c, Credit_Hours__c, " +
+        "Expires_On__c, SystemModstamp FROM Certification__c";
+
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         Converters = { new SalesforceTimeConverter() },
@@ -28,14 +35,22 @@ public sealed class SalesforceClient(HttpClient http, string loginUrl, string cl
     public async Task<SalesforceSession> GetSessionAsync(CancellationToken cancel) =>
         _session ??= await LogInAsync(cancel);
 
+    // For a token that was refused somewhere else than in a REST call.
+    public void ForgetSession() => _session = null;
+
     public Task<List<SalesforceContact>> GetContactsAsync(CancellationToken cancel) =>
-        QueryAsync<SalesforceContact>(
-            "SELECT Id, FirstName, LastName, Email, MailingCountry, SystemModstamp FROM Contact", cancel);
+        QueryAsync<SalesforceContact>(ContactQuery, cancel);
 
     public Task<List<SalesforceCertification>> GetCertificationsAsync(CancellationToken cancel) =>
-        QueryAsync<SalesforceCertification>(
-            "SELECT Id, Name, Member__c, Certificate_Type__c, Issued_On__c, Status__c, Credit_Hours__c, " +
-            "Expires_On__c, SystemModstamp FROM Certification__c", cancel);
+        QueryAsync<SalesforceCertification>(CertificationQuery, cancel);
+
+    // Null when the record is gone. A query also leaves out the recycle bin.
+    public async Task<SalesforceContact?> GetContactAsync(string id, CancellationToken cancel) =>
+        (await QueryAsync<SalesforceContact>($"{ContactQuery} WHERE Id = '{id}'", cancel)).SingleOrDefault();
+
+    public async Task<SalesforceCertification?> GetCertificationAsync(string id, CancellationToken cancel) =>
+        (await QueryAsync<SalesforceCertification>($"{CertificationQuery} WHERE Id = '{id}'", cancel))
+        .SingleOrDefault();
 
     private async Task<List<T>> QueryAsync<T>(string soql, CancellationToken cancel)
     {

@@ -5,7 +5,7 @@ using Rejoin.Salesforce;
 
 namespace Rejoin.Tests;
 
-// Answers the token request and the two queries. All IDs are invented.
+// Answers the token request and the queries. All IDs are invented.
 public sealed class FakeSalesforce : HttpMessageHandler
 {
     public const string Secret = "invented-secret";
@@ -20,6 +20,7 @@ public sealed class FakeSalesforce : HttpMessageHandler
 
     public int Logins { get; private set; }
     public List<string> QueryTokens { get; } = [];
+    public List<string> RecordsFetched { get; } = [];
 
     public SalesforceClient CreateClient() =>
         new(new HttpClient(this), "https://login.example.test", "invented-client", Secret);
@@ -47,6 +48,15 @@ public sealed class FakeSalesforce : HttpMessageHandler
             Rejections--;
             return Body("""[{"errorCode":"INVALID_SESSION_ID","message":"Session expired or invalid"}]""",
                 HttpStatusCode.Unauthorized);
+        }
+
+        if (url.Split(" WHERE Id = ") is [var query, var quoted])
+        {
+            var id = quoted.Trim('\'');
+            RecordsFetched.Add(id);
+            return query.EndsWith("FROM Contact")
+                ? Page(Contacts.Where(c => c.Id == id).ToList(), "Contact", 0)
+                : Page(Certifications.Where(c => c.Id == id).ToList(), "Certification", 0);
         }
 
         // The path of a next page ends in <object>-<first record>.

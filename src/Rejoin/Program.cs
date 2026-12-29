@@ -23,6 +23,9 @@ builder.Services.AddSingleton(new SalesforceClient(
     Required("Salesforce:LoginUrl"),
     Required("Salesforce:ClientId"),
     Required("Salesforce:ClientSecret")));
+builder.Services.AddSingleton(services => new PubSubClient(
+    services.GetRequiredService<SalesforceClient>(), Required("Salesforce:PubSubUrl")));
+builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddHostedService<InboundWorker>();
 
 var app = builder.Build();

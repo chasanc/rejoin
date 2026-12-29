@@ -1,3 +1,4 @@
+using Grpc.Core;
 using Microsoft.EntityFrameworkCore;
 using Rejoin.Data;
 using Rejoin.Salesforce;
@@ -5,32 +6,86 @@ using Rejoin.Salesforce;
 namespace Rejoin.Inbound;
 
 public sealed class InboundWorker(
-    IServiceScopeFactory scopes, SalesforceClient salesforce, ILogger<InboundWorker> logger) : BackgroundService
+    IServiceScopeFactory scopes,
+    SalesforceClient salesforce,
+    PubSubClient pubSub,
+    TimeProvider time,
+    ILogger<InboundWorker> logger) : BackgroundService
 {
+    private static readonly TimeSpan FirstDelay = TimeSpan.FromSeconds(5);
+
+    private TimeSpan _delay = FirstDelay;
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var delay = TimeSpan.FromSeconds(5);
         while (true)
         {
             try
             {
-                await using var scope = scopes.CreateAsyncScope();
-                var db = scope.ServiceProvider.GetRequiredService<RejoinDbContext>();
-                if (!await db.StreamState.AnyAsync(s => s.ReplayId != null, stoppingToken))
-                {
-                    var (members, certifications) = await FullCopy.RunAsync(salesforce, db, stoppingToken);
-                    logger.LogInformation(
-                        "Full copy: {Members} members, {Certifications} certifications", members, certifications);
-                }
+                await RunStreamAsync(stoppingToken);
+                logger.LogWarning("The event stream was closed, starting again in {Delay}", _delay);
+            }
+            catch (InvalidDataException error)
+            {
+                // Skipping the event would lose a change, so the replay ID stays and the worker stops.
+                logger.LogCritical(error, "The inbound worker stopped");
                 return;
             }
             // A failure must not take the application down.
             catch (Exception error) when (!stoppingToken.IsCancellationRequested)
             {
-                logger.LogError(error, "Full copy failed, trying again in {Delay}", delay);
-                await Task.Delay(delay, stoppingToken);
-                delay = TimeSpan.FromTicks(Math.Min(delay.Ticks * 2, TimeSpan.FromMinutes(5).Ticks));
+                if (error is RpcException { StatusCode: StatusCode.Unauthenticated })
+                    salesforce.ForgetSession();
+                logger.LogError(error, "Reading changes failed, starting again in {Delay}", _delay);
+            }
+            await Task.Delay(_delay, time, stoppingToken);
+            _delay = TimeSpan.FromTicks(Math.Min(_delay.Ticks * 2, TimeSpan.FromMinutes(5).Ticks));
+        }
+    }
+
+    private async Task RunStreamAsync(CancellationToken cancel)
+    {
+        // SQL first: when it is down nothing is requested, so no event quota is used.
+        byte[]? replayId;
+        await using (var scope = scopes.CreateAsyncScope())
+        {
+            var db = Database(scope);
+            replayId = (await db.StreamState.SingleOrDefaultAsync(s => s.Topic == PubSubClient.Topic, cancel))?.ReplayId;
+            if (replayId is null)
+            {
+                var (members, certifications) = await FullCopy.RunAsync(salesforce, db, cancel);
+                logger.LogInformation(
+                    "Full copy: {Members} members, {Certifications} certifications", members, certifications);
+            }
+        }
+
+        logger.LogInformation(
+            "Reading changes from {Start}", replayId is null ? "the earliest event" : "the saved replay ID");
+        await foreach (var response in pubSub.SubscribeAsync(replayId, cancel))
+        {
+            // An empty response moves the position, so that a quiet stream does not expire.
+            if (response.Events.Count == 0 && !response.LatestReplayId.IsEmpty)
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                await ChangeApplier.SaveReplayIdAsync(Database(scope), response.LatestReplayId.ToByteArray(), cancel);
+            }
+
+            foreach (var received in response.Events)
+            {
+                var schema = await pubSub.GetSchemaAsync(received.Event.SchemaId, cancel);
+                var change = ChangeEventDecoder.Decode(schema, received.Event.Payload.ToByteArray());
+                await using var scope = scopes.CreateAsyncScope();
+                await new ChangeApplier(salesforce, Database(scope), logger, cancel)
+                    .ApplyAsync(change, received.ReplayId.ToByteArray());
+                // Names only, never values.
+                logger.LogInformation(
+                    "Applied {ChangeType} of {Entity}: {Fields}",
+                    change.ChangeType, change.Entity, string.Join(",", change.ChangedFields));
+                _delay = FirstDelay;
             }
         }
     }
+
+    private static RejoinDbContext Database(AsyncServiceScope scope) =>
+        scope.ServiceProvider.GetRequiredService<RejoinDbContext>();
 }
