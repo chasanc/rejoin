@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="Rejoin/Rejoin.csproj" />
+  <Project Path="Rejoin.Tests/Rejoin.Tests.csproj" />
+</Solution>

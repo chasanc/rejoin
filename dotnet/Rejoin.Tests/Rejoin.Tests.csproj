@@ -9,7 +9,7 @@
     <PackageReference Include="xunit.v3" Version="4.0.4" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="../../src/Rejoin/Rejoin.csproj" />
+    <ProjectReference Include="../Rejoin/Rejoin.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="Xunit" />
