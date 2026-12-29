@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomField xmlns="http://soap.sforce.com/2006/04/metadata">
+    <fullName>Certificate_Type__c</fullName>
+    <label>Certificate Type</label>
+    <description>Owned by Salesforce.</description>
+    <type>Picklist</type>
+    <required>true</required>
+    <valueSet>
+        <restricted>true</restricted>
+        <valueSetDefinition>
+            <sorted>false</sorted>
+            <value>
+                <fullName>Security Auditor</fullName>
+                <default>false</default>
+                <label>Security Auditor</label>
+            </value>
+            <value>
+                <fullName>Risk Analyst</fullName>
+                <default>false</default>
+                <label>Risk Analyst</label>
+            </value>
+            <value>
+                <fullName>Governance Lead</fullName>
+                <default>false</default>
+                <label>Governance Lead</label>
+            </value>
+        </valueSetDefinition>
+    </valueSet>
+</CustomField>

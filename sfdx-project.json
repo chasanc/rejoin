@@ -1,0 +1,7 @@
+{
+  "packageDirectories": [{ "path": "salesforce/force-app", "default": true }],
+  "name": "rejoin",
+  "namespace": "",
+  "sfdcLoginUrl": "https://login.salesforce.com",
+  "sourceApiVersion": "68.0"
+}

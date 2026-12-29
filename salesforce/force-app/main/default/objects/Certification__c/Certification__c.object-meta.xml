@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<CustomObject xmlns="http://soap.sforce.com/2006/04/metadata">
+    <label>Certification</label>
+    <pluralLabel>Certifications</pluralLabel>
+    <description>A certificate held by a member. Status, credit hours and expiry date are owned by SQL Server.</description>
+    <nameField>
+        <label>Certification Number</label>
+        <type>AutoNumber</type>
+        <displayFormat>CERT-{00000}</displayFormat>
+    </nameField>
+    <deploymentStatus>Deployed</deploymentStatus>
+    <sharingModel>ReadWrite</sharingModel>
+</CustomObject>
