@@ -2,3 +2,8 @@
 .sf/
 .sfdx/
 .claude/
+bin/
+obj/
+*.user
+TestResults/
+.env
