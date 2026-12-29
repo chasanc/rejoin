@@ -1,0 +1,84 @@
+@page
+@using Rejoin.Inbound
+@using Rejoin.Pages
+@model IndexModel
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="refresh" content="5">
+    <title>Rejoin status</title>
+    <style>
+        :root { color-scheme: light dark; }
+        body { font-family: system-ui, sans-serif; max-width: 60rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+        table { border-collapse: collapse; width: 100%; }
+        th, td { text-align: left; vertical-align: top; padding: .25rem .75rem .25rem 0; border-bottom: 1px solid #8884; }
+    </style>
+</head>
+<body>
+    <h1>Rejoin status</h1>
+
+    <h2>Inbound worker</h2>
+    <p><strong>@(Model.Inbound.Phase switch
+    {
+        InboundPhase.Copying => "Copying",
+        InboundPhase.Reading => "Reading changes",
+        InboundPhase.Waiting => "Waiting to try again",
+        InboundPhase.Stopped => "Stopped",
+        _ => "Starting",
+    })</strong></p>
+    @if (Model.Inbound.Phase == InboundPhase.Stopped)
+    {
+        <p>Reason: @Model.Inbound.Reason</p>
+    }
+    else if (Model.Inbound.NextTry is { } next)
+    {
+        <p>Last error: @Model.Inbound.Reason<br>Next try: @IndexModel.Utc(next)</p>
+    }
+
+    <h2>Last change</h2>
+    @if (!Model.DatabaseRead)
+    {
+        <p><strong>SQL Server cannot be read.</strong> The log of the service has the details.</p>
+    }
+    else if (Model.Changes is [var last, ..])
+    {
+        <p>
+            Committed in Salesforce: @IndexModel.Utc(last.CommittedAt)<br>
+            Applied to SQL Server: @IndexModel.Utc(last.AppliedAt)<br>
+            Delay: @IndexModel.Delay(last)
+        </p>
+    }
+    else
+    {
+        <p>No change applied yet.</p>
+    }
+    <p>Salesforce last answered: @(Model.Inbound.LastAnswer is { } answered ? IndexModel.Utc(answered) : "not since the start")</p>
+
+    @if (Model.DatabaseRead)
+    {
+        <h2>Live rows in SQL Server</h2>
+        <p>Members: @Model.Members<br>Certifications: @Model.Certifications</p>
+
+        <h2>Recent changes</h2>
+        <table>
+            <thead>
+                <tr><th scope="col">Applied at</th><th scope="col">Object</th><th scope="col">Change</th><th scope="col">Fields</th><th scope="col">Delay</th></tr>
+            </thead>
+            <tbody>
+                @foreach (var change in Model.Changes)
+                {
+                    <tr>
+                        <td>@IndexModel.Utc(change.AppliedAt)</td>
+                        <td>@change.Entity</td>
+                        <td>@change.ChangeType</td>
+                        <td>@change.ChangedFields.Replace(",", ", ")</td>
+                        <td>@IndexModel.Delay(change)</td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+</body>
+</html>

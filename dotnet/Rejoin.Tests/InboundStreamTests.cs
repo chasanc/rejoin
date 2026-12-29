@@ -23,6 +23,7 @@ public class InboundStreamTests(SqlServerFixture server) : IAsyncLifetime
     private readonly DatabaseFixture _database = new(server);
     private readonly FakeSalesforce _salesforce = new();
     private readonly FakePubSub _pubSub = new();
+    private readonly InboundStatus _status = new();
     private readonly FastTime _time = new();
     private readonly List<IDisposable> _disposables = [];
     private readonly List<InboundWorker> _workers = [];
@@ -67,6 +68,8 @@ public class InboundStreamTests(SqlServerFixture server) : IAsyncLifetime
         Assert.Equal("/data/ChangeEvents", first.TopicName);
         Assert.Equal(100, first.NumRequested);
         Assert.Equal("new@example.com", await StoredEmail());
+        Assert.Equal(InboundPhase.Reading, _status.Current.Phase);
+        Assert.NotNull(_status.Current.LastAnswer);
         await worker.StopAsync(Cancel);
         var queries = _salesforce.QueryTokens.Count;
         Assert.Equal(2, queries);
@@ -106,8 +109,18 @@ public class InboundStreamTests(SqlServerFixture server) : IAsyncLifetime
             throw new RpcException(new Status(StatusCode.Unavailable, "Invented break"));
         });
 
+        InboundState? waiting = null;
+        _time.Waiting = () => waiting = _status.Current;
+        var before = DateTime.UtcNow;
+
         Start();
         await Until(() => _pubSub.Subscriptions.Count == 2);
+
+        Assert.Equal(InboundPhase.Waiting, waiting!.Phase);
+        Assert.Equal("gRPC Unavailable", waiting.Reason);
+        Assert.InRange(waiting.NextTry!.Value, before.AddSeconds(5), DateTime.UtcNow.AddSeconds(5));
+        Assert.Equal(InboundPhase.Reading, _status.Current.Phase);
+        Assert.Null(_status.Current.Reason);
 
         var again = _pubSub.Subscriptions.Last();
         Assert.Equal(ReplayPreset.Custom, again.Request.ReplayPreset);
@@ -143,6 +156,8 @@ public class InboundStreamTests(SqlServerFixture server) : IAsyncLifetime
         Assert.Equal("new@example.com", await StoredEmail());
         await UntilReplayId(1);
         Assert.Single(_pubSub.Subscriptions);
+        Assert.Equal(InboundPhase.Stopped, _status.Current.Phase);
+        Assert.StartsWith("Cannot decode a change event (", _status.Current.Reason);
     }
 
     private InboundWorker Start()
@@ -155,6 +170,7 @@ public class InboundStreamTests(SqlServerFixture server) : IAsyncLifetime
             salesforce,
             pubSub,
             _time,
+            _status,
             NullLogger<InboundWorker>.Instance);
         _disposables.AddRange([pubSub, services]);
         _workers.Add(worker);
@@ -209,9 +225,12 @@ public class InboundStreamTests(SqlServerFixture server) : IAsyncLifetime
     {
         public ConcurrentQueue<TimeSpan> Delays { get; } = new();
 
+        public Action? Waiting { get; set; }
+
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
             Delays.Enqueue(dueTime);
+            Waiting?.Invoke();
             return base.CreateTimer(callback, state, TimeSpan.FromMilliseconds(20), period);
         }
     }

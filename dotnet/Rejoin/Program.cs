@@ -26,7 +26,9 @@ builder.Services.AddSingleton(new SalesforceClient(
 builder.Services.AddSingleton(services => new PubSubClient(
     services.GetRequiredService<SalesforceClient>(), Required("Salesforce:PubSubUrl")));
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<InboundStatus>();
 builder.Services.AddHostedService<InboundWorker>();
+builder.Services.AddRazorPages();
 
 var app = builder.Build();
 
@@ -41,5 +43,6 @@ await using (var scope = app.Services.CreateAsyncScope())
     await db.Database.MigrateAsync();
 }
 
+app.MapRazorPages();
 app.Run();
 return 0;
