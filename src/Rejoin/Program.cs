@@ -1,20 +1,42 @@
 using Microsoft.EntityFrameworkCore;
+using Rejoin;
 using Rejoin.Data;
+using Rejoin.Inbound;
+using Rejoin.Salesforce;
 
 var builder = WebApplication.CreateBuilder(args);
 
-var connectionString = builder.Configuration.GetConnectionString("Rejoin");
-if (string.IsNullOrWhiteSpace(connectionString))
-    throw new InvalidOperationException(
-        "ConnectionStrings:Rejoin is not set. Run scripts/setup-secrets, or set the environment variable ConnectionStrings__Rejoin.");
+string Required(string key) =>
+    builder.Configuration[key] is { } value && !string.IsNullOrWhiteSpace(value)
+        ? value
+        : throw new InvalidOperationException(
+            $"{key} is not set. Run scripts/setup-secrets, or set the environment variable {key.Replace(":", "__")}.");
+
+var connectionString = Required("ConnectionStrings:Rejoin");
 
 // The status page has no login, so it must never be reachable from the network.
 builder.WebHost.ConfigureKestrel(kestrel => kestrel.ListenLocalhost(5080));
 builder.Services.AddDbContext<RejoinDbContext>(options => options.UseSqlServer(connectionString));
+// One client for the whole run keeps the token. The connection lifetime lets DNS changes through.
+builder.Services.AddSingleton(new SalesforceClient(
+    new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) }),
+    Required("Salesforce:LoginUrl"),
+    Required("Salesforce:ClientId"),
+    Required("Salesforce:ClientSecret")));
+builder.Services.AddHostedService<InboundWorker>();
 
 var app = builder.Build();
 
-using (var scope = app.Services.CreateScope())
-    await scope.ServiceProvider.GetRequiredService<RejoinDbContext>().Database.MigrateAsync();
+await using (var scope = app.Services.CreateAsyncScope())
+{
+    var db = scope.ServiceProvider.GetRequiredService<RejoinDbContext>();
+    // Before the migration, because compare changes nothing. The server and the worker only start with Run.
+    if (args is ["compare"])
+        return await CompareCommand.RunAsync(
+            app.Services.GetRequiredService<SalesforceClient>(), db, CancellationToken.None);
+
+    await db.Database.MigrateAsync();
+}
 
 app.Run();
+return 0;
