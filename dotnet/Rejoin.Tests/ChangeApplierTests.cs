@@ -249,6 +249,70 @@ public class ChangeApplierTests(SqlServerFixture server) : IAsyncLifetime
         Assert.Equal([1], await ReplayId());
     }
 
+    // The event is older than the rows and has no values: what Salesforce holds now wins.
+    [Theory]
+    [InlineData("GAP_CREATE")]
+    [InlineData("GAP_UPDATE")]
+    [InlineData("GAP_DELETE")]
+    [InlineData("GAP_UNDELETE")]
+    public async Task A_gap_event_reads_the_record_again(string changeType)
+    {
+        _salesforce.Contacts[0] = _salesforce.Contacts[0] with { Email = null };
+        _salesforce.Certifications[0] = _salesforce.Certifications[0] with
+        {
+            Certificate_Type__c = "Silver",
+            Status__c = "Expired",
+        };
+        var older = Invented.Modified.AddHours(-1);
+
+        await Apply(TestEvents.Decoded(TestEvents.Contact, changeType, MemberId, at: older), 1);
+        await Apply(TestEvents.Decoded(TestEvents.Certification, changeType, CertificationId, at: older), 2);
+
+        var member = await Member();
+        Assert.Null(member.Email);
+        Assert.False(member.IsDeleted);
+        Assert.Equal(Invented.Modified, member.SalesforceModifiedAt);
+        var certification = await Certification();
+        Assert.Equal("Silver", certification.CertificateType);
+        Assert.Equal("Active", certification.Status);
+        Assert.False(certification.IsDeleted);
+        Assert.Equal([changeType, changeType], (await Log()).Select(c => c.ChangeType));
+        Assert.Equal([2], await ReplayId());
+    }
+
+    [Fact]
+    public async Task A_gap_event_for_an_unknown_record_inserts_it_and_its_member()
+    {
+        _salesforce.Contacts.Add(Invented.Contact(2));
+        _salesforce.Certifications.Add(Invented.Certification(2, member: 2));
+
+        await Apply(TestEvents.Decoded(TestEvents.Certification, "GAP_CREATE", Invented.Certification(2, 2).Id), 1);
+
+        await using var db = _database.CreateContext();
+        var certification = await db.Certifications.SingleAsync(c => c.Name == "CERT-00002", Cancel);
+        Assert.Equal(Invented.Contact(2).Id, certification.MemberId);
+        Assert.Equal("Active", certification.Status);
+        Assert.Equal(2, await db.Members.CountAsync(Cancel));
+    }
+
+    [Fact]
+    public async Task A_gap_event_for_a_record_that_is_gone_marks_it_deleted()
+    {
+        _salesforce.Contacts.Clear();
+        _salesforce.Certifications.Clear();
+
+        await Apply(TestEvents.Decoded(TestEvents.Certification, "GAP_UPDATE", CertificationId), 1);
+        await Apply(TestEvents.Decoded(TestEvents.Contact, "GAP_DELETE", MemberId), 2);
+        await Apply(TestEvents.Decoded(TestEvents.Contact, "GAP_UPDATE", Invented.Contact(9).Id), 3);
+
+        Assert.True((await Certification()).IsDeleted);
+        Assert.True((await Member()).IsDeleted);
+        await using var db = _database.CreateContext();
+        Assert.Equal(1, await db.Members.CountAsync(Cancel));
+        Assert.Equal(3, (await Log()).Count);
+        Assert.Equal([3], await ReplayId());
+    }
+
     private static ChangeEvent Email(string email, DateTime? at = null) =>
         TestEvents.Decoded(
             TestEvents.Contact, "UPDATE", MemberId, new() { ["Email"] = email }, changed: ["0x1000"], at: at);

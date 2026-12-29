@@ -14,7 +14,17 @@ public sealed record ChangeEvent(
     string ChangeType,
     DateTime CommittedAt,
     string[] ChangedFields,
-    Dictionary<string, object?> Values);
+    Dictionary<string, object?> Values)
+{
+    public bool IsSynced => Entity is "Contact" or "Certification__c";
+
+    // Salesforce says that records changed, but not how.
+    public bool IsGap => ChangeType.StartsWith("GAP_", StringComparison.Ordinal);
+
+    // Too many changes to name the records, so everything has to be read again.
+    public bool NeedsFullCopy =>
+        IsSynced && (ChangeType == "GAP_OVERFLOW" || RecordIds.Any(id => id.Contains('*')));
+}
 
 public static class ChangeEventDecoder
 {
@@ -51,10 +61,9 @@ public static class ChangeEventDecoder
         var changeType = ((GenericEnum)header["changeType"]).Value;
         var synced = Synced.GetValueOrDefault(entity);
 
-        // shortcut: gap events, overflow events and wildcard IDs stop the worker, handle them in part P6.
-        if (synced is not null &&
-            (changeType is not ("CREATE" or "UPDATE" or "DELETE" or "UNDELETE") || recordIds.Any(id => id.Contains('*'))))
-            throw new InvalidDataException($"Unknown change type {changeType} or wildcard record ID for {entity}");
+        if (synced is not null && changeType is not ("CREATE" or "UPDATE" or "DELETE" or "UNDELETE"
+            or "GAP_CREATE" or "GAP_UPDATE" or "GAP_DELETE" or "GAP_UNDELETE" or "GAP_OVERFLOW"))
+            throw new InvalidDataException($"Unknown change type {changeType} for {entity}");
 
         return new ChangeEvent(
             entity,

@@ -98,11 +98,15 @@ public class ChangeEventDecoderTests
     }
 
     [Theory]
-    [InlineData("GAP_UPDATE", "003000000000001AAA")]
-    [InlineData("GAP_OVERFLOW", "003000000000001AAA")]
-    [InlineData("UPDATE", "003*")]
-    public void An_event_that_is_not_handled_yet_cannot_be_decoded(string changeType, string id) =>
-        Assert.Throws<InvalidDataException>(() => TestEvents.Decoded(TestEvents.Contact, changeType, id));
+    [InlineData("GAP_UPDATE", "003000000000001AAA", false)]
+    [InlineData("GAP_OVERFLOW", "003000000000001AAA", true)]
+    [InlineData("UPDATE", "003*", true)]
+    public void Which_events_need_a_full_copy(string changeType, string id, bool copy) =>
+        Assert.Equal(copy, TestEvents.Decoded(TestEvents.Contact, changeType, id).NeedsFullCopy);
+
+    [Fact]
+    public void An_unknown_change_type_cannot_be_decoded() =>
+        Assert.Throws<InvalidDataException>(() => TestEvents.Decoded(TestEvents.Contact, "SNAPSHOT", Id));
 
     [Fact]
     public void An_object_that_is_not_synced_is_never_a_problem()
@@ -112,5 +116,6 @@ public class ChangeEventDecoderTests
             TestEvents.Encode(TestEvents.Contact, "GAP_OVERFLOW", ["001*"], entity: "Account"));
 
         Assert.Empty(change.Values);
+        Assert.False(change.NeedsFullCopy);
     }
 }

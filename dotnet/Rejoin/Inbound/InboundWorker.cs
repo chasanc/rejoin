@@ -58,17 +58,46 @@ public sealed class InboundWorker(
             var db = Database(scope);
             replayId = (await db.StreamStates.SingleOrDefaultAsync(s => s.Topic == PubSubClient.Topic, cancel))?.ReplayId;
             if (replayId is null)
-            {
-                status.Set(InboundPhase.Copying);
-                var (members, certifications) = await FullCopy.RunAsync(salesforce, db, cancel);
-                logger.LogInformation(
-                    "Full copy: {Members} members, {Certifications} certifications", members, certifications);
-            }
+                await CopyAsync(db, "no replay ID is saved", cancel);
         }
 
         logger.LogInformation(
             "Reading changes from {Start}", replayId is null ? "the earliest event" : "the saved replay ID");
         status.Set(InboundPhase.Reading);
+        try
+        {
+            await ReadChangesAsync(replayId, cancel);
+        }
+        // Without the saved ID the next start copies everything, then reads from the earliest event.
+        catch (RpcException error) when (IsRejectedReplayId(error))
+        {
+            await using var scope = scopes.CreateAsyncScope();
+            var db = Database(scope);
+            (await db.StreamStates.SingleAsync(s => s.Topic == PubSubClient.Topic, cancel)).ReplayId = null;
+            await db.SaveChangesAsync(cancel);
+            logger.LogWarning(
+                "Salesforce rejected the saved replay ID ({Code}), so it is cleared and a full copy follows",
+                error.Trailers.GetValue("error-code"));
+            throw;
+        }
+    }
+
+    // Salesforce's names for a replay ID that it cannot continue from: too old or not valid.
+    // The status code alone says less, so anything else is tried again with the same ID.
+    private static bool IsRejectedReplayId(RpcException error) => error.Trailers.GetValue("error-code") is
+        "sfdc.platform.eventbus.grpc.subscription.fetch.replayid.corrupted" or
+        "sfdc.platform.eventbus.grpc.subscription.fetch.replayid.validation.failed";
+
+    private async Task CopyAsync(RejoinDbContext db, string why, CancellationToken cancel)
+    {
+        status.Set(InboundPhase.Copying);
+        logger.LogInformation("Full copy, because {Why}", why);
+        var (members, certifications) = await FullCopy.RunAsync(salesforce, db, cancel);
+        logger.LogInformation("Full copy: {Members} members, {Certifications} certifications", members, certifications);
+    }
+
+    private async Task ReadChangesAsync(byte[]? replayId, CancellationToken cancel)
+    {
         await foreach (var response in pubSub.SubscribeAsync(replayId, cancel))
         {
             status.Answered(time.GetUtcNow().UtcDateTime);
@@ -84,7 +113,14 @@ public sealed class InboundWorker(
                 var schema = await pubSub.GetSchemaAsync(received.Event.SchemaId, cancel);
                 var change = ChangeEventDecoder.Decode(schema, received.Event.Payload.ToByteArray());
                 await using var scope = scopes.CreateAsyncScope();
-                await new ChangeApplier(salesforce, Database(scope), logger, cancel)
+                var db = Database(scope);
+                // The copy comes first and this event's replay ID after it, so a crash only repeats the copy.
+                if (change.NeedsFullCopy)
+                {
+                    await CopyAsync(db, $"{change.Entity} has more changes than one event can name", cancel);
+                    status.Set(InboundPhase.Reading);
+                }
+                await new ChangeApplier(salesforce, db, logger, cancel)
                     .ApplyAsync(change, received.ReplayId.ToByteArray());
                 // Names only, never values.
                 logger.LogInformation(

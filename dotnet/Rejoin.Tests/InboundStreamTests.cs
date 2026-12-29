@@ -12,6 +12,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Rejoin.Data;
 using Rejoin.Inbound;
+using Rejoin.Outbound;
 using Rejoin.Salesforce;
 
 namespace Rejoin.Tests;
@@ -160,6 +161,161 @@ public class InboundStreamTests(SqlServerFixture server) : IAsyncLifetime
         Assert.StartsWith("Cannot decode a change event (", _status.Current.Reason);
     }
 
+    [Theory]
+    [InlineData("GAP_OVERFLOW", "003*")]
+    [InlineData("UPDATE", "003*")]
+    public async Task Too_many_changes_copy_everything_and_reading_continues_behind_the_event(
+        string changeType, string id)
+    {
+        await CopiedWithAWaitingEdit();
+        _salesforce.Contacts.Add(Invented.Contact(2));
+        _pubSub.Scripts.Enqueue((_, stream) =>
+            stream.WriteAsync(Events(Change(6, changeType, id), Email(7, "after@example.com"))));
+        var phases = new ConcurrentQueue<InboundPhase>();
+        _salesforce.OnQuery = () => phases.Enqueue(_status.Current.Phase);
+
+        Start();
+        await UntilReplayId(7);
+
+        Assert.Equal([InboundPhase.Copying, InboundPhase.Copying], phases);
+        Assert.Equal("after@example.com", await StoredEmail());
+        Assert.Single(_pubSub.Subscriptions);
+        Assert.Equal(InboundPhase.Reading, _status.Current.Phase);
+        await using var db = _database.CreateContext();
+        Assert.Equal(2, await db.Members.CountAsync(Cancel));
+        await AssertTheEditStillWaits();
+    }
+
+    [Fact]
+    public async Task A_full_copy_that_fails_is_tried_again_from_the_same_replay_id()
+    {
+        await CopiedWithAWaitingEdit();
+        _salesforce.Contacts.Add(Invented.Contact(2));
+        _salesforce.PageSize = 1;
+        _salesforce.FailSecondPage = true;
+        for (var i = 0; i < 2; i++)
+            _pubSub.Scripts.Enqueue((_, stream) => stream.WriteAsync(Events(Change(6, "GAP_OVERFLOW", "003*"))));
+        byte[]? afterFailure = null;
+        _time.Waiting = () =>
+        {
+            using var db = _database.CreateContext();
+            afterFailure = db.StreamStates.Single().ReplayId;
+            _salesforce.FailSecondPage = false;
+        };
+
+        Start();
+        await UntilReplayId(6);
+
+        Assert.Equal([5], afterFailure);
+        Assert.Equal([5], _pubSub.Subscriptions.Last().Request.ReplayId.ToByteArray());
+        Assert.Equal(2, _pubSub.Subscriptions.Count);
+        await using var stored = _database.CreateContext();
+        Assert.Equal(2, await stored.Members.CountAsync(Cancel));
+    }
+
+    [Fact]
+    public async Task Too_many_changes_of_an_object_that_is_not_synced_only_move_the_position()
+    {
+        await CopiedWithAWaitingEdit();
+        _pubSub.Scripts.Enqueue((_, stream) =>
+            stream.WriteAsync(Events(Change(6, "GAP_OVERFLOW", "001*", entity: "Account"))));
+        var queries = _salesforce.QueryTokens.Count;
+
+        Start();
+        await UntilReplayId(6);
+
+        Assert.Equal(queries, _salesforce.QueryTokens.Count);
+    }
+
+    [Theory]
+    [InlineData("sfdc.platform.eventbus.grpc.subscription.fetch.replayid.corrupted")]
+    [InlineData("sfdc.platform.eventbus.grpc.subscription.fetch.replayid.validation.failed")]
+    public async Task A_rejected_replay_id_is_cleared_and_everything_is_copied(string code)
+    {
+        await CopiedWithAWaitingEdit();
+        _salesforce.Contacts[0] = _salesforce.Contacts[0] with { Email = "missed@example.com" };
+        _pubSub.Scripts.Enqueue((_, _) => throw Refused(code));
+        var saved = new ConcurrentQueue<byte[]?>();
+        _salesforce.OnQuery = () =>
+        {
+            using var db = _database.CreateContext();
+            saved.Enqueue(db.StreamStates.Single().ReplayId);
+        };
+
+        Start();
+        await Until(() => _pubSub.Subscriptions.Count == 2);
+
+        Assert.Equal([null, null], saved);
+        var again = _pubSub.Subscriptions.Last().Request;
+        Assert.Equal(ReplayPreset.Earliest, again.ReplayPreset);
+        Assert.Empty(again.ReplayId);
+        Assert.Equal("missed@example.com", await StoredEmail());
+        await AssertTheEditStillWaits();
+    }
+
+    [Theory]
+    [InlineData("sfdc.platform.eventbus.grpc.subscription.fetch.requested.events.invalid")]
+    [InlineData(null)]
+    public async Task Another_error_keeps_the_replay_id_and_copies_nothing(string? code)
+    {
+        await CopiedWithAWaitingEdit();
+        _pubSub.Scripts.Enqueue((_, _) => throw Refused(code));
+        var queries = _salesforce.QueryTokens.Count;
+
+        Start();
+        await Until(() => _pubSub.Subscriptions.Count == 2);
+
+        var again = _pubSub.Subscriptions.Last().Request;
+        Assert.Equal(ReplayPreset.Custom, again.ReplayPreset);
+        Assert.Equal([5], again.ReplayId.ToByteArray());
+        Assert.Equal(queries, _salesforce.QueryTokens.Count);
+    }
+
+    [Fact]
+    public async Task An_unknown_change_type_stops_the_worker()
+    {
+        await CopiedWithAWaitingEdit();
+        _pubSub.Scripts.Enqueue((_, stream) =>
+            stream.WriteAsync(Events(Change(6, "SNAPSHOT", Invented.Contact(1).Id))));
+
+        var worker = Start();
+        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+
+        Assert.Equal(InboundPhase.Stopped, _status.Current.Phase);
+        await UntilReplayId(5);
+    }
+
+    // Both sides have matched up to replay ID 5, and one SQL edit is not sent yet.
+    private async Task CopiedWithAWaitingEdit()
+    {
+        _salesforce.Certifications.Add(Invented.Certification(1, member: 1));
+        await using var db = _database.CreateContext();
+        await FullCopy.RunAsync(_salesforce.CreateClient(), db, Cancel);
+        await ChangeApplier.SaveReplayIdAsync(db, [5], Cancel);
+        await db.Certifications.ExecuteUpdateAsync(set => set.SetProperty(c => c.Status, "Suspended"), Cancel);
+    }
+
+    private async Task AssertTheEditStillWaits()
+    {
+        await using var db = _database.CreateContext();
+        Assert.Equal("Suspended", (await db.Certifications.SingleAsync(Cancel)).Status);
+        Assert.Equal(OutboxState.Pending, (await db.Outboxes.SingleAsync(Cancel)).State);
+    }
+
+    private static RpcException Refused(string? code) => new(
+        new Status(StatusCode.InvalidArgument, "Invented refusal"),
+        code is null ? [] : new Metadata { { "error-code", code } });
+
+    private static ConsumerEvent Change(byte replayId, string changeType, string id, string? entity = null) => new()
+    {
+        ReplayId = Id(replayId),
+        Event = new ProducerEvent
+        {
+            SchemaId = "ContactChangeEvent",
+            Payload = ByteString.CopyFrom(TestEvents.Encode(TestEvents.Contact, changeType, [id], entity: entity)),
+        },
+    };
+
     private InboundWorker Start()
     {
         var salesforce = _salesforce.CreateClient();
@@ -207,7 +363,7 @@ public class InboundStreamTests(SqlServerFixture server) : IAsyncLifetime
     private async Task<string?> StoredEmail()
     {
         await using var db = _database.CreateContext();
-        return (await db.Members.SingleAsync(Cancel)).Email;
+        return (await db.Members.FindAsync([Invented.Contact(1).Id], Cancel))!.Email;
     }
 
     private static Task Until(Func<bool> done) => Until(() => Task.FromResult(done()));

@@ -44,6 +44,9 @@ public sealed class FakeSalesforce : HttpMessageHandler
          "id":"https://login.example.test/id/00D000000000001AAA/005000000000001AAA"}
         """);
 
+    // Runs while a query is being answered.
+    public Action? OnQuery { get; set; }
+
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancel) =>
         Task.FromResult(Answer(request));
 
@@ -58,6 +61,7 @@ public sealed class FakeSalesforce : HttpMessageHandler
         }
 
         QueryTokens.Add(request.Headers.Authorization!.Parameter!);
+        OnQuery?.Invoke();
         if (Rejections > 0)
         {
             Rejections--;

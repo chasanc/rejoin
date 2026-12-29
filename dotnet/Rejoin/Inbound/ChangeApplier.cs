@@ -10,7 +10,8 @@ public sealed class ChangeApplier(
     // Everything is read first and written by one SaveChanges, so one event is one transaction.
     public async Task ApplyAsync(ChangeEvent change, byte[] replayId)
     {
-        if (change.Entity is "Contact" or "Certification__c")
+        // A full copy, run before this, names no records: only the position is left to save.
+        if (change.IsSynced && !change.NeedsFullCopy)
         {
             var changed = string.Join(
                 ",", change.ChangedFields.Where(f => f is not ("LastModifiedDate" or "LastModifiedById")));
@@ -51,6 +52,21 @@ public sealed class ChangeApplier(
     private async Task ApplyMemberAsync(string id, ChangeEvent change)
     {
         var row = await db.Members.FindAsync([id], cancel);
+        // A gap event has no values and no time to rely on, so the record is read again.
+        if (change.IsGap)
+        {
+            if (await salesforce.GetContactAsync(id, cancel) is { } record)
+            {
+                var read = RowMapper.Apply(record, row);
+                if (row is null)
+                    db.Members.Add(read);
+            }
+            else if (row is not null)
+            {
+                row.IsDeleted = true;
+            }
+            return;
+        }
         if (row is null)
         {
             // The record as it is now is at least as new as the event, so the event adds nothing to it.
@@ -78,6 +94,21 @@ public sealed class ChangeApplier(
     private async Task ApplyCertificationAsync(string id, ChangeEvent change)
     {
         var row = await db.Certifications.FindAsync([id], cancel);
+        if (change.IsGap)
+        {
+            if (await salesforce.GetCertificationAsync(id, cancel) is not { } record)
+            {
+                if (row is not null)
+                    row.IsDeleted = true;
+            }
+            else if (await HasMemberAsync(record.Member__c))
+            {
+                var read = RowMapper.Apply(record, row);
+                if (row is null)
+                    db.Certifications.Add(read);
+            }
+            return;
+        }
         if (row is null)
         {
             if (change.ChangeType != "DELETE"
