@@ -83,10 +83,7 @@ resource environment 'Microsoft.App/managedEnvironments@2026-01-01' = {
   name: 'rejoin-env'
   location: location
   properties: {
-    // No log storage, so nothing is billed for it. The live log stream still works.
-    appLogsConfiguration: {
-      destination: 'none'
-    }
+    // No log destination means no log storage, so nothing is billed for it. The live log stream still works.
     workloadProfiles: [
       {
         name: 'Consumption'
