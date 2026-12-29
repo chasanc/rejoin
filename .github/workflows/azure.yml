@@ -33,7 +33,8 @@ jobs:
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_SHA"
           echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker build --file dotnet/Dockerfile --tag "$image" \
+          # No attestation: with one, ghcr.io refused the first push with "denied".
+          docker build --provenance=false --file dotnet/Dockerfile --tag "$image" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" .
           docker push "$image"
           echo "IMAGE=$image" >> "$GITHUB_ENV"
