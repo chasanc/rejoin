@@ -1,0 +1,37 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# No secrets and no .env: the tests never contact Salesforce.
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: dotnet/global.json
+      - run: dotnet build
+        working-directory: dotnet
+      - run: dotnet test --no-build
+        working-directory: dotnet
+      - run: docker build --file dotnet/Dockerfile .
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: dotnet/global.json
+      - run: dotnet build
+        working-directory: dotnet
+      # The database tests need a Linux SQL Server container.
+      - run: dotnet test --no-build --filter-not-trait "Category=Database"
+        working-directory: dotnet
