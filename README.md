@@ -159,6 +159,21 @@ The database comes first: numbered SQL scripts in [`database/`](database) define
 2. Start the service once.
 3. Run `scripts/scaffold`, which generates the C# classes in `dotnet/Rejoin/Data/Entities/` from the database. A new table also needs a `--table` line in that script.
 
+## Run it in Azure
+
+For demos, the service runs in Azure Container Apps and the data in the free tier of Azure SQL Database. [`azure/main.bicep`](azure/main.bicep) creates both. The service runs as exactly one replica, and the status page and the database are opened to your IP address (the database also to Azure services).
+
+You need an Azure subscription, the Azure CLI, the GitHub CLI and your own GitHub copy of this repository.
+
+1. `az login` and `gh auth login`.
+2. Create a classic GitHub token with only `read:packages`. Azure uses it to download the image.
+3. Run `scripts/setup-secrets`, then `azure/setup`. It asks for your IP address and the token, creates the identity that GitHub Actions uses, and stores the GitHub secrets.
+4. In GitHub, run the workflow `azure` with `deploy`. The first time takes about 16 minutes and leaves the service running. Later, use `stop` and `start`. The database pauses after 15 idle minutes; a start then took about 90 seconds instead of 30. If your IP address changes, run `azure/setup` again, then `deploy`.
+
+The service starts with an empty database, so it first copies everything from Salesforce. The free amounts are about 200 running hours of the container app and 100,000 vCore seconds of the database a month. The database pauses when its amount is used up. The container app is billed when you leave it running beyond its amount, so stop it after the demo.
+
+Never run it next to a local copy: both would send their changes to the same Salesforce org.
+
 ## Tests
 
 ```bash
@@ -177,7 +192,7 @@ cd dotnet && dotnet test
 - Each event is saved on its own, so half of a large Salesforce transaction can be visible for a moment.
 - A full copy holds all records in memory, and is followed by a replay of up to 72 hours of events.
 - Many new records at once are slow, because each one is fetched separately (500 took about 100 seconds).
-- The status page has no login. It is meant for localhost only.
+- The status page has no login. It is meant for localhost, or in Azure for one IP address.
 - Recovery from an expired replay ID was tested with a damaged one. A real stop of more than 72 hours has not been done yet.
 - Records are only created in Salesforce.
 - A certification that is deleted and created again gets a new status.
@@ -185,7 +200,7 @@ cd dotnet && dotnet test
 
 ## How AI was used
 
-The author wrote the Apex class, the trigger and the Apex tests by hand, except the 200-record test and the checks of the saved values in three tests, which Claude wrote. Claude Code wrote the .NET code, the SQL scripts, the shell scripts, the Docker and GitHub Actions files and this README, following the plan and the decisions of the author (two-way sync with one owner per field, database first with SQL scripts, folder layout).
+The author wrote the Apex class, the trigger and the Apex tests by hand, except the 200-record test and the checks of the saved values in three tests, which Claude wrote. Claude Code wrote the .NET code, the SQL scripts, the shell scripts, the Docker, Bicep and GitHub Actions files and this README, following the plan and the decisions of the author (two-way sync with one owner per field, database first with SQL scripts, folder layout).
 
 ## License
 
