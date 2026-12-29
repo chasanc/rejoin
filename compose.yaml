@@ -15,6 +15,23 @@ services:
       timeout: 5s
       retries: 30
 
+  # Only with --profile app: Rejoin must run once, so never next to `dotnet run`.
+  app:
+    profiles: [app]
+    build:
+      context: .
+      dockerfile: dotnet/Dockerfile
+    container_name: rejoin-app
+    env_file: dotnet/Rejoin/.env
+    environment:
+      # Inside Docker the server is db:1433. This wins over the value in the file.
+      ConnectionStrings__Rejoin: Server=db,1433;Database=Rejoin;User Id=sa;Password=${MSSQL_SA_PASSWORD};TrustServerCertificate=True;Connect Timeout=5
+    ports:
+      - "127.0.0.1:5080:5080"
+    depends_on:
+      db:
+        condition: service_healthy
+
 volumes:
   data:
     name: rejoin-db-data

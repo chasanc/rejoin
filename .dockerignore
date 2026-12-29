@@ -1,0 +1,9 @@
+# Only what the build needs, so that no secret or local file can reach the image.
+*
+!database/*.sql
+!dotnet/global.json
+!dotnet/Directory.Build.props
+!dotnet/Rejoin
+**/.env
+**/bin
+**/obj

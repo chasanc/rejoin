@@ -30,8 +30,16 @@ string Required(string key) =>
 
 var connectionString = Required("ConnectionStrings:Rejoin");
 
-// The status page has no login, so it must never be reachable from the network.
-builder.WebHost.ConfigureKestrel(kestrel => kestrel.ListenLocalhost(5080));
+// The status page has no login, so it must never be reachable from the network. Only the container
+// listens on all addresses, because Docker cannot reach its localhost.
+var allAddresses = builder.Configuration.GetValue<bool>("ListenOnAllAddresses");
+builder.WebHost.ConfigureKestrel(kestrel =>
+{
+    if (allAddresses)
+        kestrel.ListenAnyIP(5080);
+    else
+        kestrel.ListenLocalhost(5080);
+});
 builder.Services.AddDbContext<RejoinDbContext>(options => options.UseSqlServer(connectionString));
 // One client for the whole run keeps the token. The connection lifetime lets DNS changes through.
 builder.Services.AddSingleton(new SalesforceClient(
