@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Changes 500 of the demo records: 250 members updated, 230 certifications updated, 10 deleted, 10 created.
+# Usage: scripts/change-salesforce [org alias, default rejoin]
+set -euo pipefail
+source "$(dirname "$0")/salesforce-common.sh"
+
+read_ours
+echo "Matched: $members members, $certs certifications"
+(( members == 250 && certs == 250 )) || fail "expected 250 and 250, nothing changed. Run scripts/seed-salesforce."
+check_quota
+
+# New values on every run, so that every update is a real change.
+run=$(date +%s)
+issued=$(date -d "2000-01-01 $((run % 9000)) days" +%F)
+countries=(Norway Sweden Denmark Finland Iceland)
+
+{
+  echo Id,FirstName,Email,MailingCountry
+  i=0
+  while IFS=$'\t' read -r id name; do
+    i=$((i + 1))
+    country=${countries[(run + i) % 5]}
+    # #N/A is how the Bulk API clears a field. An empty value would leave it as it is.
+    (( (run + i) % 7 == 0 )) && country='#N/A'
+    echo "$id,Demo$i-$run,${name,,}.$run@example.com,$country"
+  done < "$tmp/members.tsv"
+} > "$tmp/members.csv"
+
+# Random picks: 10 to delete, 230 to update, the last 10 stay as they are.
+shuf "$tmp/certs.tsv" > "$tmp/picked.tsv"
+head -n 10 "$tmp/picked.tsv" > "$tmp/deleted.tsv"
+{ echo Id; cut -f1 "$tmp/deleted.tsv"; } > "$tmp/delete.csv"
+# Each member whose certification is deleted gets a new one, so there are 250 again.
+{
+  echo Member__c,Certificate_Type__c,Issued_On__c
+  while IFS=$'\t' read -r _ member _; do
+    echo "$member,${types[RANDOM % 3]},$issued"
+  done < "$tmp/deleted.tsv"
+} > "$tmp/create.csv"
+# Half get the next type, half a new issue date. The fields that SQL Server owns are never touched.
+{
+  echo Id,Certificate_Type__c,Issued_On__c
+  i=0
+  while IFS=$'\t' read -r id _ type; do
+    i=$((i + 1))
+    if (( i % 2 )); then
+      next=${types[0]}
+      [[ $type == "${types[0]}" ]] && next=${types[1]}
+      [[ $type == "${types[1]}" ]] && next=${types[2]}
+      echo "$id,$next,"
+    else
+      echo "$id,,$issued"
+    fi
+  done < <(sed -n '11,240p' "$tmp/picked.tsv")
+} > "$tmp/update.csv"
+
+bulk update Contact "$tmp/members.csv"
+bulk delete Certification__c "$tmp/delete.csv"
+bulk import Certification__c "$tmp/create.csv"
+bulk update Certification__c "$tmp/update.csv"
+
+read_ours
+(( members == 250 && certs == 250 )) || fail "expected 250 and 250 afterwards, found $members and $certs"
+echo "After: $members members, $certs certifications"
+check_quota

@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Creates the 250 demo members with one certification each, or only what is missing.
+# Usage: scripts/seed-salesforce [org alias, default rejoin]
+set -euo pipefail
+source "$(dirname "$0")/salesforce-common.sh"
+
+read_ours
+echo "Before: $members members, $certs certifications"
+check_quota
+
+# The names we have are taken out of the 250, what is left is missing.
+{
+  echo FirstName,LastName,Email,MailingCountry
+  for i in $(seq -f %03g 250); do
+    cut -f2 "$tmp/members.tsv" | grep -qx "Sample-$i" || echo "Demo$i,Sample-$i,sample-$i@example.com,Norway"
+  done
+} > "$tmp/members.csv"
+bulk import Contact "$tmp/members.csv"
+
+read_ours
+(( members == 250 )) || fail "expected 250 members, found $members"
+{
+  echo Member__c,Certificate_Type__c,Issued_On__c
+  i=0
+  while IFS=$'\t' read -r id _; do
+    cut -f2 "$tmp/certs.tsv" | grep -qx "$id" || echo "$id,${types[i % 3]},2025-01-15"
+    i=$((i + 1))
+  done < "$tmp/members.tsv"
+} > "$tmp/certs.csv"
+bulk import Certification__c "$tmp/certs.csv"
+
+read_ours
+(( members == 250 && certs == 250 )) || fail "expected 250 and 250, found $members and $certs"
+echo "After: $members members, $certs certifications"
+check_quota
