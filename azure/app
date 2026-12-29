@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# azure/app stop|start: stops or starts the container app and returns only when that is true.
+# Needs `az login`. Used by .github/workflows/azure.yml.
+set -euo pipefail
+
+group=rejoin
+app=rejoin
+api=2026-01-01
+
+fail() { echo "app: $*" >&2; exit 1; }
+
+case ${1-} in
+  stop) wanted=Stopped ;;
+  start) wanted=Running ;;
+  *) fail "usage: azure/app stop|start" ;;
+esac
+
+# A list, so that "there is no app" (empty) and "the call failed" (error) stay different.
+id=$(az resource list --resource-group "$group" --resource-type Microsoft.App/containerApps \
+  --query "[?name=='$app'].id" --output tsv)
+if [[ -z $id ]]; then
+  [[ $1 == stop ]] || fail "there is no app yet, run deploy first"
+  echo "app: there is no app yet, nothing to stop"
+  exit 0
+fi
+
+state() { az rest --method get --url "$id?api-version=$api" --query properties.runningStatus --output tsv; }
+
+# Stop: every replica of every revision. Start: ready replicas of the latest one, which means the port is open.
+replicas() {
+  if [[ $wanted == Stopped ]]; then
+    az containerapp revision list --name "$app" --resource-group "$group" --all \
+      --query "sum([].properties.replicas)" --output tsv
+  else
+    az containerapp replica list --name "$app" --resource-group "$group" \
+      --query "length([?properties.containers[0].ready])" --output tsv
+  fi
+}
+
+now=$(state)
+if [[ $now != "$wanted" ]]; then
+  az rest --method post --url "$id/$1?api-version=$api" --output none
+fi
+
+# 10 minutes: a paused database alone can take one or two of them.
+for _ in {1..60}; do
+  now=$(state)
+  count=$(replicas)
+  if [[ $now == "$wanted" ]]; then
+    if [[ $wanted == Stopped && $count == 0 ]] || [[ $wanted == Running && $count != 0 ]]; then
+      echo "app: $wanted"
+      exit 0
+    fi
+  fi
+  sleep 10
+done
+fail "not $wanted after 10 minutes (state: $now, replicas: $count)"

@@ -1,0 +1,108 @@
+#!/usr/bin/env bash
+# Run once after `az login`, and again when your IP address or the token changes. Then run the "azure" workflow.
+# Prints no secret, passes none as a process argument and writes none to disk.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+# The first free database fixes the region for the free ones in this subscription.
+location=swedencentral
+group=rejoin
+identity=rejoin-github
+
+fail() { echo "setup: $*" >&2; exit 1; }
+
+# The Salesforce values first, so that a missing file fails before anything is created.
+env_file=dotnet/Rejoin/.env
+[[ -r $env_file ]] || fail "cannot read $env_file, run scripts/setup-secrets first"
+login_url='' client_id='' client_secret=''
+url_line="^Salesforce__LoginUrl='([^']+)'$"
+id_line="^Salesforce__ClientId='([^']+)'$"
+secret_line="^Salesforce__ClientSecret='([^']+)'$"
+while IFS= read -r line || [[ -n $line ]]; do
+  if [[ $line =~ $url_line ]]; then login_url=${BASH_REMATCH[1]}
+  elif [[ $line =~ $id_line ]]; then client_id=${BASH_REMATCH[1]}
+  elif [[ $line =~ $secret_line ]]; then client_secret=${BASH_REMATCH[1]}
+  fi
+done < "$env_file"
+[[ -n $login_url ]] || fail "no Salesforce__LoginUrl='...' line in $env_file"
+[[ -n $client_id ]] || fail "no Salesforce__ClientId='...' line in $env_file"
+[[ -n $client_secret ]] || fail "no Salesforce__ClientSecret='...' line in $env_file"
+
+subscription_name=$(az account show --query name --output tsv) || fail "run az login first"
+subscription=$(az account show --query id --output tsv)
+tenant=$(az account show --query tenantId --output tsv)
+repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner) || fail "run gh auth login first"
+# GitHub says how it names this repository in the login token: with or without the numeric IDs.
+subject=$(gh api "repos/$repo/actions/oidc/customization/sub" \
+  --jq "select(.use_default) | .sub_claim_prefix // \"repo:$repo\"")
+[[ -n $subject ]] || fail "$repo uses its own OIDC subject template, which this script does not handle"
+subject+=":ref:refs/heads/main"
+existing=$(gh secret list --repo "$repo" --json name --jq '.[].name')
+exists() { grep -qx "$1" <<< "$existing"; }
+
+echo "Subscription:   $subscription_name"
+echo "Resource group: $group in $location"
+echo "GitHub secrets: $repo"
+read -rp "Create these? Type yes: " answer
+[[ $answer == yes ]] || fail "nothing was changed"
+
+keep=''
+exists ALLOWED_IP && keep=', or press Enter to keep the stored one'
+read -rp "Your public IPv4 address$keep: " ip
+if [[ -n $ip || -z $keep ]]; then
+  octet='(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])'
+  [[ $ip =~ ^$octet\.$octet\.$octet\.$octet$ ]] || fail "that is not an IPv4 address"
+  [[ ! $ip =~ ^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2[0-9]|3[01]))\. ]] || fail "that is not a public address"
+fi
+
+keep=''
+exists GHCR_READ_TOKEN && keep=', or press Enter to keep the stored one'
+read -rsp "GitHub token (classic, only read:packages)$keep: " token
+echo
+if [[ -n $token || -z $keep ]]; then
+  [[ $token == ghp_* ]] || fail "that is not a classic token (ghp_...), and ghcr.io accepts no other kind"
+  # Azure keeps this token, so it must not be able to do anything else. In the environment, not in the arguments.
+  scopes=$(GH_TOKEN=$token gh api --include rate_limit | tr -d '\r' | sed -n 's/^x-oauth-scopes: *//Ip') \
+    || fail "GitHub does not accept the token"
+  [[ $scopes == read:packages ]] || fail "the token may do '$scopes', it must have read:packages and nothing else"
+fi
+
+# The SQL password is made once and then kept: a new one would cut off the running app until the next deploy.
+password=''
+if ! exists SQL_ADMIN_PASSWORD; then
+  # The prefix adds the upper case letter and symbol that Azure SQL requires.
+  password="Rj-$(openssl rand -hex 24)"
+fi
+
+for namespace in Microsoft.App Microsoft.ManagedIdentity Microsoft.Sql; do
+  echo "Registering $namespace"
+  az provider register --namespace "$namespace" --wait --output none
+done
+group_id=$(az group create --name "$group" --location "$location" --query id --output tsv)
+az identity create --name "$identity" --resource-group "$group" --output none
+client=$(az identity show --name "$identity" --resource-group "$group" --query clientId --output tsv)
+principal=$(az identity show --name "$identity" --resource-group "$group" --query principalId --output tsv)
+az identity federated-credential create --name github-main --identity-name "$identity" --resource-group "$group" \
+  --issuer https://token.actions.githubusercontent.com --subject "$subject" \
+  --audiences api://AzureADTokenExchange --output none
+# The object ID and type avoid a failure while a new identity is still unknown to parts of Azure.
+az role assignment create --assignee-object-id "$principal" --assignee-principal-type ServicePrincipal \
+  --role Contributor --scope "$group_id" --output none
+
+# printf is built in, and gh reads standard input, so no process sees a value in its arguments.
+store() {
+  printf '%s' "$2" | gh secret set "$1" --repo "$repo" > /dev/null
+  echo "Stored $1"
+}
+# The password first: everything after it can be repeated.
+if [[ -n $password ]]; then store SQL_ADMIN_PASSWORD "$password"; fi
+if [[ -n $ip ]]; then store ALLOWED_IP "$ip"; fi
+if [[ -n $token ]]; then store GHCR_READ_TOKEN "$token"; fi
+store AZURE_CLIENT_ID "$client"
+store AZURE_TENANT_ID "$tenant"
+store AZURE_SUBSCRIPTION_ID "$subscription"
+store SALESFORCE_LOGIN_URL "$login_url"
+store SALESFORCE_CLIENT_ID "$client_id"
+store SALESFORCE_CLIENT_SECRET "$client_secret"
+
+echo "setup: done. Next: GitHub, Actions, azure, Run workflow, deploy."
