@@ -3,12 +3,20 @@ using Microsoft.AspNetCore.Mvc.RazorPages;
 using Microsoft.EntityFrameworkCore;
 using Rejoin.Data;
 using Rejoin.Inbound;
+using Rejoin.Outbound;
 
 namespace Rejoin.Pages;
 
-public class IndexModel(RejoinDbContext db, InboundStatus status, ILogger<IndexModel> logger) : PageModel
+public class IndexModel(
+    RejoinDbContext db, InboundStatus status, OutboundStatus outboundStatus, ILogger<IndexModel> logger) : PageModel
 {
     public InboundState Inbound { get; private set; } = new();
+    public OutboundState Outbound { get; private set; } = new();
+    public int Waiting { get; private set; }
+    public int Failed { get; private set; }
+
+    // The certification number and Salesforce's error code, never a value. Newest first.
+    public List<(string Certification, string Code)> Failures { get; private set; } = [];
     public bool DatabaseRead { get; private set; }
     public int Members { get; private set; }
     public int Certifications { get; private set; }
@@ -19,8 +27,19 @@ public class IndexModel(RejoinDbContext db, InboundStatus status, ILogger<IndexM
     public async Task OnGetAsync(CancellationToken cancel)
     {
         Inbound = status.Current;
+        Outbound = outboundStatus.Current;
         try
         {
+            Waiting = await db.Outboxes.CountAsync(o => o.State == OutboxState.Pending, cancel);
+            Failed = await db.Outboxes.CountAsync(o => o.State == OutboxState.Failed, cancel);
+            var failures = await db.Outboxes
+                .Where(o => o.State == OutboxState.Failed)
+                .OrderByDescending(o => o.Id)
+                .Take(20)
+                .Select(o => new { o.Certification.Name, o.LastError })
+                .ToListAsync(cancel);
+            // The message after the code can repeat a value, so it stays in the table.
+            Failures = failures.Select(f => (f.Name, f.LastError?.Split(':')[0] ?? "")).ToList();
             Members = await db.Members.CountAsync(m => !m.IsDeleted, cancel);
             Certifications = await db.Certifications.CountAsync(c => !c.IsDeleted, cancel);
             Changes = await db.ChangeLogs.OrderByDescending(c => c.Id).Take(20).ToListAsync(cancel);

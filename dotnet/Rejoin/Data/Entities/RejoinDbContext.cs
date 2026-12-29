@@ -17,6 +17,8 @@ public partial class RejoinDbContext : DbContext
 
     public virtual DbSet<Member> Members { get; set; }
 
+    public virtual DbSet<Outbox> Outboxes { get; set; }
+
     public virtual DbSet<StreamState> StreamStates { get; set; }
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
@@ -24,6 +26,8 @@ public partial class RejoinDbContext : DbContext
         modelBuilder.Entity<Certification>(entity =>
         {
             entity.HasKey(e => e.SalesforceId);
+
+            entity.ToTable(tb => tb.HasTrigger("TR_Certifications_Outbox"));
 
             entity.HasIndex(e => e.MemberId, "IX_Certifications_MemberId");
 
@@ -77,6 +81,32 @@ public partial class RejoinDbContext : DbContext
             entity.Property(e => e.FirstName).HasMaxLength(40);
             entity.Property(e => e.LastName).HasMaxLength(80);
             entity.Property(e => e.SalesforceModifiedAt).HasPrecision(3);
+        });
+
+        modelBuilder.Entity<Outbox>(entity =>
+        {
+            entity.ToTable("Outbox");
+
+            entity.HasIndex(e => new { e.State, e.CertificationId }, "IX_Outbox_State_CertificationId");
+
+            entity.Property(e => e.CertificationId)
+                .HasMaxLength(18)
+                .IsUnicode(false)
+                .IsFixedLength();
+            entity.Property(e => e.CreatedAt)
+                .HasPrecision(3)
+                .HasDefaultValueSql("(sysutcdatetime())", "DF_Outbox_CreatedAt");
+            entity.Property(e => e.NextAttemptAt)
+                .HasPrecision(3)
+                .HasDefaultValueSql("(sysutcdatetime())", "DF_Outbox_NextAttemptAt");
+            entity.Property(e => e.State)
+                .HasMaxLength(10)
+                .HasDefaultValue("Pending", "DF_Outbox_State");
+
+            entity.HasOne(d => d.Certification).WithMany(p => p.Outboxes)
+                .HasForeignKey(d => d.CertificationId)
+                .OnDelete(DeleteBehavior.ClientSetNull)
+                .HasConstraintName("FK_Outbox_Certifications");
         });
 
         modelBuilder.Entity<StreamState>(entity =>

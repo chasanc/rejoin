@@ -26,4 +26,6 @@ public partial class Certification
     public bool IsDeleted { get; set; }
 
     public virtual Member Member { get; set; } = null!;
+
+    public virtual ICollection<Outbox> Outboxes { get; set; } = new List<Outbox>();
 }

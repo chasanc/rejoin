@@ -1,5 +1,6 @@
 @page
 @using Rejoin.Inbound
+@using Rejoin.Outbound
 @using Rejoin.Pages
 @model IndexModel
 <!DOCTYPE html>
@@ -60,6 +61,39 @@
     {
         <h2>Live rows in SQL Server</h2>
         <p>Members: @Model.Members<br>Certifications: @Model.Certifications</p>
+    }
+
+    <h2>Outbound worker</h2>
+    <p><strong>@(Model.Outbound.Phase switch
+    {
+        OutboundPhase.Watching => "Looking for changes to send",
+        OutboundPhase.Waiting => "Waiting to try again",
+        _ => "Starting",
+    })</strong></p>
+    @if (Model.Outbound.NextTry is { } nextSend)
+    {
+        <p>Last error: @Model.Outbound.Reason<br>Next try: @IndexModel.Utc(nextSend)</p>
+    }
+    @if (Model.DatabaseRead)
+    {
+        <p>Waiting to be sent: @Model.Waiting<br>Failed: @Model.Failed</p>
+        @if (Model.Failures is [_, ..])
+        {
+            <table>
+                <thead>
+                    <tr><th scope="col">Certification</th><th scope="col">Error</th></tr>
+                </thead>
+                <tbody>
+                    @foreach (var failure in Model.Failures)
+                    {
+                        <tr>
+                            <td>@failure.Certification</td>
+                            <td>@failure.Code</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        }
 
         <h2>Recent changes</h2>
         <table>

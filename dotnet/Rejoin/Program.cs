@@ -4,7 +4,15 @@ using Microsoft.EntityFrameworkCore;
 using Rejoin;
 using Rejoin.Data;
 using Rejoin.Inbound;
+using Rejoin.Outbound;
 using Rejoin.Salesforce;
+
+// A mistyped command must not start the service. Anything that starts with a dash is a setting.
+if (args is [var first, ..] && !first.StartsWith('-') && args is not ["compare" or "retry-failed"])
+{
+    Console.Error.WriteLine("Unknown command. Known commands: compare, retry-failed. Without one the service starts.");
+    return 2;
+}
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -36,6 +44,8 @@ builder.Services.AddSingleton(services => new PubSubClient(
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<InboundStatus>();
 builder.Services.AddHostedService<InboundWorker>();
+builder.Services.AddSingleton<OutboundStatus>();
+builder.Services.AddHostedService<OutboundWorker>();
 builder.Services.AddRazorPages();
 
 var app = builder.Build();
@@ -48,6 +58,15 @@ if (args is ["compare"])
         app.Services.GetRequiredService<SalesforceClient>(),
         scope.ServiceProvider.GetRequiredService<RejoinDbContext>(),
         CancellationToken.None);
+}
+
+if (args is ["retry-failed"])
+{
+    await using var scope = app.Services.CreateAsyncScope();
+    var count = await RetryFailedCommand.RunAsync(
+        scope.ServiceProvider.GetRequiredService<RejoinDbContext>(), CancellationToken.None);
+    Console.WriteLine($"retry-failed: {count} failed updates are waiting again");
+    return 0;
 }
 
 DatabaseUpgrade.Run(connectionString, app.Logger);

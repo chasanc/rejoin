@@ -15,4 +15,5 @@ dotnet ef dbcontext scaffold Name=ConnectionStrings:Rejoin Microsoft.EntityFrame
   --table Members \
   --table Certifications \
   --table ChangeLog \
-  --table StreamState
+  --table StreamState \
+  --table Outbox

@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Rejoin.Data;
 using Rejoin.Inbound;
+using Rejoin.Outbound;
 using Rejoin.Pages;
 
 namespace Rejoin.Tests;
@@ -61,10 +62,36 @@ public class StatusPageTests(SqlServerFixture server) : IAsyncLifetime
         Assert.Equal("25.0 s", IndexModel.Delay(page.Changes[0]));
     }
 
+    [Fact]
+    public async Task Waiting_and_failed_updates_show_the_certification_number_and_the_error_code_only()
+    {
+        await using (var db = _database.CreateContext())
+        {
+            db.Members.Add(Member(1, deleted: false));
+            var certification = RowMapper.Apply(Invented.Certification(1, member: 1), null);
+            db.Certifications.Add(certification);
+            db.Outboxes.AddRange(
+                new Outbox { Certification = certification },
+                new Outbox { Certification = certification, State = "Sent" },
+                new Outbox
+                {
+                    Certification = certification,
+                    State = "Failed",
+                    LastError = "INVALID_FIELD: bad value: Invented",
+                });
+            await db.SaveChangesAsync(Cancel);
+        }
+
+        var page = await Read();
+
+        Assert.Equal((1, 1), (page.Waiting, page.Failed));
+        Assert.Equal([("CERT-00001", "INVALID_FIELD")], page.Failures);
+    }
+
     private async Task<IndexModel> Read()
     {
         await using var db = _database.CreateContext();
-        var page = new IndexModel(db, new InboundStatus(), NullLogger<IndexModel>.Instance);
+        var page = new IndexModel(db, new InboundStatus(), new OutboundStatus(), NullLogger<IndexModel>.Instance);
         await page.OnGetAsync(Cancel);
         return page;
     }
@@ -95,7 +122,7 @@ public class StatusPageFailureTests
             }.ConnectionString)
             .Options;
         await using var db = new RejoinDbContext(options);
-        var page = new IndexModel(db, new InboundStatus(), NullLogger<IndexModel>.Instance);
+        var page = new IndexModel(db, new InboundStatus(), new OutboundStatus(), NullLogger<IndexModel>.Instance);
 
         await page.OnGetAsync(TestContext.Current.CancellationToken);
 

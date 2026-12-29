@@ -13,6 +13,10 @@ public sealed record SalesforceSession(string AccessToken, string InstanceUrl, s
     public override string ToString() => nameof(SalesforceSession);
 }
 
+// A refused login says nothing about the record that was being read or sent.
+public sealed class SalesforceLoginException(string message, HttpStatusCode? status)
+    : HttpRequestException(message, null, status);
+
 public sealed class SalesforceClient(HttpClient http, string loginUrl, string clientId, string clientSecret)
 {
     // The same as sourceApiVersion in sfdx-project.json.
@@ -29,6 +33,9 @@ public sealed class SalesforceClient(HttpClient http, string loginUrl, string cl
     {
         Converters = { new SalesforceTimeConverter() },
     };
+
+    // Where a failed request keeps Salesforce's "code: message" in its exception.
+    public const string ErrorKey = "SalesforceError";
 
     private SalesforceSession? _session;
 
@@ -52,13 +59,22 @@ public sealed class SalesforceClient(HttpClient http, string loginUrl, string cl
         (await QueryAsync<SalesforceCertification>($"{CertificationQuery} WHERE Id = '{id}'", cancel))
         .SingleOrDefault();
 
+    // Only the fields that SQL Server owns. A null is sent, because a field left out keeps its old value.
+    public async Task UpdateCertificationAsync(
+        string id, string? status, decimal? creditHours, DateOnly? expiresOn, CancellationToken cancel)
+    {
+        var fields = new { Status__c = status, Credit_Hours__c = creditHours, Expires_On__c = expiresOn };
+        using var response = await RequestAsync(
+            HttpMethod.Patch, $"/services/data/v{ApiVersion}/sobjects/Certification__c/{id}", fields, cancel);
+    }
+
     private async Task<List<T>> QueryAsync<T>(string soql, CancellationToken cancel)
     {
         var records = new List<T>();
         var path = $"/services/data/v{ApiVersion}/query?q={Uri.EscapeDataString(soql)}";
         while (path is not null)
         {
-            using var response = await GetAsync(path, cancel);
+            using var response = await RequestAsync(HttpMethod.Get, path, null, cancel);
             var page = (await response.Content.ReadFromJsonAsync<QueryPage<T>>(Json, cancel))!;
             records.AddRange(page.Records);
             path = page.NextRecordsUrl;
@@ -66,24 +82,29 @@ public sealed class SalesforceClient(HttpClient http, string loginUrl, string cl
         return records;
     }
 
-    private async Task<HttpResponseMessage> GetAsync(string path, CancellationToken cancel)
+    private async Task<HttpResponseMessage> RequestAsync(
+        HttpMethod method, string path, object? body, CancellationToken cancel)
     {
-        var response = await SendAsync(path, cancel);
+        var response = await SendAsync(method, path, body, cancel);
         if (response.StatusCode == HttpStatusCode.Unauthorized)
         {
             response.Dispose();
             _session = null;
-            response = await SendAsync(path, cancel);
+            response = await SendAsync(method, path, body, cancel);
         }
         await ThrowIfFailedAsync(response, cancel);
         return response;
     }
 
-    private async Task<HttpResponseMessage> SendAsync(string path, CancellationToken cancel)
+    private async Task<HttpResponseMessage> SendAsync(
+        HttpMethod method, string path, object? body, CancellationToken cancel)
     {
         var session = await GetSessionAsync(cancel);
-        using var request = new HttpRequestMessage(HttpMethod.Get, session.InstanceUrl + path);
+        using var request = new HttpRequestMessage(method, session.InstanceUrl + path);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
+        // The default options keep the field names as they are written, the web ones would change their case.
+        if (body is not null)
+            request.Content = JsonContent.Create(body, body.GetType(), options: JsonSerializerOptions.Default);
         return await http.SendAsync(request, cancel);
     }
 
@@ -96,7 +117,14 @@ public sealed class SalesforceClient(HttpClient http, string loginUrl, string cl
             ["client_secret"] = clientSecret,
         });
         using var response = await http.PostAsync(loginUrl.TrimEnd('/') + "/services/oauth2/token", form, cancel);
-        await ThrowIfFailedAsync(response, cancel);
+        try
+        {
+            await ThrowIfFailedAsync(response, cancel);
+        }
+        catch (HttpRequestException refused)
+        {
+            throw new SalesforceLoginException(refused.Message, refused.StatusCode);
+        }
         var token = (await response.Content.ReadFromJsonAsync<TokenResponse>(Json, cancel))!;
         // The id URL ends in /<org ID>/<user ID>.
         return new SalesforceSession(token.access_token, token.instance_url, token.id.Split('/')[^2]);
@@ -108,7 +136,7 @@ public sealed class SalesforceClient(HttpClient http, string loginUrl, string cl
         if (response.IsSuccessStatusCode)
             return;
 
-        var detail = "no error details";
+        string? detail = null;
         try
         {
             using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancel));
@@ -123,8 +151,12 @@ public sealed class SalesforceClient(HttpClient http, string loginUrl, string cl
             // Not a Salesforce error body, for example a proxy's HTML page: the status has to do.
         }
 
-        throw new HttpRequestException(
-            $"Salesforce returned {(int)response.StatusCode}, {detail}", null, response.StatusCode);
+        var failure = new HttpRequestException(
+            $"Salesforce returned {(int)response.StatusCode}, {detail ?? "no error details"}",
+            null,
+            response.StatusCode);
+        failure.Data[ErrorKey] = detail;
+        throw failure;
     }
 
     private sealed record TokenResponse(string access_token, string instance_url, string id);

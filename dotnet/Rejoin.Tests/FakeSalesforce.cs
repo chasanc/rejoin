@@ -5,7 +5,7 @@ using Rejoin.Salesforce;
 
 namespace Rejoin.Tests;
 
-// Answers the token request and the queries. All IDs are invented.
+// Answers the token request, the queries and the updates. All IDs are invented.
 public sealed class FakeSalesforce : HttpMessageHandler
 {
     public const string Secret = "invented-secret";
@@ -18,9 +18,20 @@ public sealed class FakeSalesforce : HttpMessageHandler
     // How many queries from now on are answered with 401.
     public int Rejections { get; set; }
 
+    public bool RefuseLogin { get; set; }
+
     public int Logins { get; private set; }
     public List<string> QueryTokens { get; } = [];
     public List<string> RecordsFetched { get; } = [];
+
+    // Every update that arrived, also the ones that were refused.
+    public List<(string Id, string Body)> Updates { get; } = [];
+
+    // Runs while an update is being sent. It can refuse it with an answer of its own, or throw.
+    public Func<string, HttpResponseMessage?> OnUpdate { get; set; } = _ => null;
+
+    public static HttpResponseMessage Error(HttpStatusCode status, string code) =>
+        Body($$"""[{"errorCode":"{{code}}","message":"Invented: {{code}}"}]""", status);
 
     public SalesforceClient CreateClient() =>
         new(new HttpClient(this), "https://login.example.test", "invented-client", Secret);
@@ -40,7 +51,11 @@ public sealed class FakeSalesforce : HttpMessageHandler
     {
         var url = Uri.UnescapeDataString(request.RequestUri!.PathAndQuery);
         if (url == "/services/oauth2/token")
-            return Token(++Logins);
+        {
+            return RefuseLogin
+                ? Body("""{"error":"invalid_client","error_description":"Invented refusal"}""", HttpStatusCode.BadRequest)
+                : Token(++Logins);
+        }
 
         QueryTokens.Add(request.Headers.Authorization!.Parameter!);
         if (Rejections > 0)
@@ -48,6 +63,13 @@ public sealed class FakeSalesforce : HttpMessageHandler
             Rejections--;
             return Body("""[{"errorCode":"INVALID_SESSION_ID","message":"Session expired or invalid"}]""",
                 HttpStatusCode.Unauthorized);
+        }
+
+        if (request.Method == HttpMethod.Patch)
+        {
+            var id = url.Split("/sobjects/Certification__c/")[1];
+            Updates.Add((id, request.Content!.ReadAsStringAsync().GetAwaiter().GetResult()));
+            return OnUpdate(id) ?? new HttpResponseMessage(HttpStatusCode.NoContent);
         }
 
         if (url.Split(" WHERE Id = ") is [var query, var quoted])

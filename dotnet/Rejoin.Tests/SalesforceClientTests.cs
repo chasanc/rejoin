@@ -75,8 +75,9 @@ public class SalesforceClientTests
             """{"error":"invalid_client","error_description":"invalid client credentials"}""",
             HttpStatusCode.BadRequest));
 
-        var error = await Assert.ThrowsAsync<HttpRequestException>(() => client.GetContactsAsync(Cancel));
+        var error = await Assert.ThrowsAsync<SalesforceLoginException>(() => client.GetContactsAsync(Cancel));
 
+        Assert.Equal(HttpStatusCode.BadRequest, error.StatusCode);
         Assert.Equal("Salesforce returned 400, invalid_client: invalid client credentials", error.Message);
         Assert.DoesNotContain(FakeSalesforce.Secret, error.ToString());
     }

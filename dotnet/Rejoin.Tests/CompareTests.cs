@@ -74,5 +74,23 @@ public class CompareTests
         Assert.All(values, value => Assert.DoesNotContain(value, report));
     }
 
+    [Fact]
+    public void A_sql_owned_difference_with_an_unsent_update_is_waiting()
+    {
+        _rows[0].Status = "Suspended";
+        _rows[0].IssuedOn = new DateOnly(2001, 2, 3);
+        _rows[1].Status = "Suspended";
+
+        var result = CompareCommand.Compare(
+            _contacts, _certifications, _members, _rows, new HashSet<string> { _rows[0].SalesforceId });
+
+        Assert.Equal(["CERT-00001 (Status)"], result[1].Waiting);
+        Assert.Equal(["CERT-00001 (IssuedOn)", "CERT-00002 (Status)"], result[1].Different);
+        Assert.False(result[1].IsEmpty);
+        var output = new StringWriter();
+        CompareCommand.Report(result, output);
+        Assert.Contains("different 2, waiting 1", output.ToString());
+    }
+
     private List<Differences> Compare() => CompareCommand.Compare(_contacts, _certifications, _members, _rows);
 }
