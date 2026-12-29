@@ -1,3 +1,5 @@
+using DotNetEnv;
+using DotNetEnv.Configuration;
 using Microsoft.EntityFrameworkCore;
 using Rejoin;
 using Rejoin.Data;
@@ -6,11 +8,17 @@ using Rejoin.Salesforce;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// The content root is the project folder under `dotnet run`, from wherever it is called.
+// NoClobber: a variable that is already set wins over the file.
+builder.Configuration.AddDotNetEnv(
+    Path.Combine(builder.Environment.ContentRootPath, ".env"), LoadOptions.NoClobber());
+
 string Required(string key) =>
     builder.Configuration[key] is { } value && !string.IsNullOrWhiteSpace(value)
         ? value
         : throw new InvalidOperationException(
-            $"{key} is not set. Run scripts/setup-secrets, or set the environment variable {key.Replace(":", "__")}.");
+            $"{key} is not set. Run scripts/setup-secrets to write dotnet/Rejoin/.env, " +
+            $"or set the environment variable {key.Replace(":", "__")}.");
 
 var connectionString = Required("ConnectionStrings:Rejoin");
 
