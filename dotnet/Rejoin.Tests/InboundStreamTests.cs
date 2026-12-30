@@ -253,6 +253,20 @@ public class InboundStreamTests(SqlServerFixture server) : IAsyncLifetime
         await AssertTheEditStillWaits();
     }
 
+    [Fact]
+    public async Task A_rejection_without_a_saved_replay_id_reports_the_salesforce_error()
+    {
+        const string code = "sfdc.platform.eventbus.grpc.subscription.fetch.replayid.corrupted";
+        _pubSub.Scripts.Enqueue((_, _) => throw Refused(code));
+        InboundState? waiting = null;
+        _time.Waiting = () => waiting = _status.Current;
+
+        Start();
+        await Until(() => _pubSub.Subscriptions.Count == 2);
+
+        Assert.Equal($"gRPC InvalidArgument {code}", waiting!.Reason);
+    }
+
     [Theory]
     [InlineData("sfdc.platform.eventbus.grpc.subscription.fetch.requested.events.invalid")]
     [InlineData(null)]

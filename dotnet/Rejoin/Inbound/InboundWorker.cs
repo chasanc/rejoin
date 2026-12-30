@@ -69,7 +69,7 @@ public sealed class InboundWorker(
             await ReadChangesAsync(replayId, cancel);
         }
         // Without the saved ID the next start copies everything, then reads from the earliest event.
-        catch (RpcException error) when (IsRejectedReplayId(error))
+        catch (RpcException error) when (replayId is not null && IsRejectedReplayId(error))
         {
             await using var scope = scopes.CreateAsyncScope();
             var db = Database(scope);
