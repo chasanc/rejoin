@@ -1,4 +1,6 @@
-<h1 align="center"><img src="docs/banner.png" alt="Rejoin" width="400"></h1>
+# Rejoin
+
+<p align="center"><img src="docs/banner.png" alt="Salesforce and SQL Server in step, then 2 hours without a sync, then in step again" width="640"></p>
 
 [![build](https://github.com/chasanc/rejoin/actions/workflows/build.yml/badge.svg)](https://github.com/chasanc/rejoin/actions/workflows/build.yml)
 
