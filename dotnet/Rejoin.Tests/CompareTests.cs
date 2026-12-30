@@ -43,8 +43,8 @@ public class CompareTests
 
         var result = Compare();
 
-        Assert.Equal(["Pat Example1"], result[0].Missing);
-        Assert.Equal(["Pat Example2 (Email)"], result[0].Different);
+        Assert.Equal([_contacts[0].Id], result[0].Missing);
+        Assert.Equal([$"{_contacts[1].Id} (Email)"], result[0].Different);
         Assert.Empty(result[0].Extra);
         Assert.Empty(result[0].Duplicated);
         Assert.Equal(["CERT-00002"], result[1].Missing);
@@ -72,6 +72,24 @@ public class CompareTests
         string[] values =
             ["@example.com", "Norway", "Iceland", "Active", "Suspended", "Gold", "Platinum", "12.5", "99.5", "2027", "2031"];
         Assert.All(values, value => Assert.DoesNotContain(value, report));
+    }
+
+    [Fact]
+    public void The_report_names_members_by_salesforce_id_only()
+    {
+        _members[0].Email = null;
+        _members.RemoveAt(1);
+        _members.Add(RowMapper.Apply(Invented.Contact(3), null));
+
+        var output = new StringWriter();
+        CompareCommand.Report(Compare(), output);
+        var report = output.ToString();
+
+        Assert.Contains($"different: {_contacts[0].Id} (Email)", report);
+        Assert.Contains($"missing: {_contacts[1].Id}", report);
+        Assert.Contains($"extra: {Invented.Contact(3).Id}", report);
+        Assert.DoesNotContain("Pat", report);
+        Assert.DoesNotContain("Example", report);
     }
 
     [Fact]

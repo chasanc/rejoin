@@ -6,7 +6,7 @@ using Rejoin.Salesforce;
 
 namespace Rejoin;
 
-// Record names and field names only, never values.
+// Member IDs, certification numbers and field names only, never values.
 public sealed record Differences(
     string Object,
     List<string> Missing,
@@ -66,7 +66,8 @@ public static class CompareCommand
                 contacts.Select(c => RowMapper.Apply(c, null)),
                 members.Where(m => !m.IsDeleted),
                 m => m.SalesforceId,
-                m => $"{m.FirstName} {m.LastName}".Trim(),
+                // A member's name is personal data, so the ID stands for it.
+                m => m.SalesforceId,
                 duplicated: [],
                 isWaiting: (_, _) => false,
                 ("FirstName", m => m.FirstName),

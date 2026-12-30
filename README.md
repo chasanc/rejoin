@@ -146,7 +146,7 @@ docker compose --profile app exec app dotnet Rejoin.dll compare
 
 ## Commands
 
-- `compare` reads both sides, changes nothing and prints what is missing, extra, duplicated, different or still waiting to be sent, by record name and field name. It exits with 0 when they match, 1 when they differ and 2 when a side cannot be read.
+- `compare` reads both sides, changes nothing and prints what is missing, extra, duplicated, different or still waiting to be sent, by field name and by certification number or, for a member, Salesforce ID. It exits with 0 when they match, 1 when they differ and 2 when a side cannot be read.
 - `retry-failed` queues failed updates again. Temporary errors are retried automatically. An update that Salesforce rejects is marked as failed and listed on the status page: fix the cause, then run this.
 
 With Docker: `docker compose --profile app exec app dotnet Rejoin.dll retry-failed`. In development, from `dotnet/`: `dotnet run --project Rejoin -- retry-failed`.
