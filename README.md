@@ -1,8 +1,10 @@
-# Rejoin
+<h1 align="center"><img src="docs/banner.png" alt="Rejoin" width="400"></h1>
 
 [![build](https://github.com/chasanc/rejoin/actions/workflows/build.yml/badge.svg)](https://github.com/chasanc/rejoin/actions/workflows/build.yml)
 
 Rejoin is a .NET 10 service that keeps members and their certifications in step between Salesforce and SQL Server, in both directions. You can stop it, change data on both sides and start it again. The hard part is that nothing may be lost or applied twice, an old change must not overwrite a newer one, and a change sent to one side must not come back as an endless loop.
+
+Rejoin is a proof of concept, not a product. I built it to show how I approach a two-way Salesforce integration: what can go wrong, how the service recovers, and how to check that nothing was lost. The [known limits](#known-limits) are listed below.
 
 The proof: stop the service, change 500 records in Salesforce and 20 in SQL Server, start it, and the `compare` command finds nothing missing, duplicated or different. Measured on 2026-12-29 with a real Salesforce Developer Edition org: three runs in a row, 12 to 15 seconds to catch up, one of them with the service killed again while catching up.
 
