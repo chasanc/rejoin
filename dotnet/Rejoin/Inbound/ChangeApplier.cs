@@ -128,8 +128,9 @@ public sealed class ChangeApplier(
         }
         var member = row.MemberId;
         Set(change, "Member__c", value => member = (string)value!);
+        // A member that is gone again keeps the old one. The other fields have no later event to bring them.
         if (member != row.MemberId && !await HasMemberAsync(member))
-            return;
+            member = row.MemberId;
 
         row.SalesforceModifiedAt = change.CommittedAt;
         if (change.ChangeType == "UNDELETE")

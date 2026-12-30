@@ -197,6 +197,21 @@ public class ChangeApplierTests(SqlServerFixture server) : IAsyncLifetime
         Assert.Equal([Invented.Contact(2).Id], _salesforce.RecordsFetched);
     }
 
+    [Fact]
+    public async Task A_move_to_a_member_that_is_gone_keeps_the_member_and_applies_the_rest()
+    {
+        // Certificate_Type__c is field 7, Member__c field 11.
+        await Apply(TestEvents.Decoded(
+            TestEvents.Certification, "UPDATE", CertificationId,
+            new() { ["Certificate_Type__c"] = "Silver", ["Member__c"] = Invented.Contact(9).Id },
+            changed: ["0x880"]), 1);
+
+        var certification = await Certification();
+        Assert.Equal("Silver", certification.CertificateType);
+        Assert.Equal(MemberId, certification.MemberId);
+        Assert.Equal(TestEvents.Committed, certification.SalesforceModifiedAt);
+    }
+
     [Theory]
     [InlineData("CREATE")]
     [InlineData("UPDATE")]
