@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Rejoin.Data;
 using Rejoin.Inbound;
 
@@ -130,6 +131,27 @@ public class FullCopyTests(SqlServerFixture server) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_member_deleted_during_a_copy_is_settled_by_the_events()
+    {
+        _salesforce.Certifications.Add(Invented.Certification(3, member: 1));
+        await Copy();
+        // The certifications were read before member 1 was deleted, the contacts after it.
+        _salesforce.Contacts.RemoveAt(0);
+
+        await Copy();
+
+        // Certification 1 was moved to member 2, certification 3 was deleted. Member__c is field 11.
+        await Apply(TestEvents.Decoded(
+            TestEvents.Certification, "UPDATE", Invented.Certification(1, 1).Id,
+            new() { ["Member__c"] = Invented.Contact(2).Id }, changed: ["0x800"]), 1);
+        await Apply(TestEvents.Decoded(TestEvents.Certification, "DELETE", Invented.Certification(3, 1).Id), 2);
+
+        var certifications = (await Read()).Certifications;
+        Assert.Equal([false, false, true], certifications.Select(c => c.IsDeleted));
+        Assert.Equal(Invented.Contact(2).Id, certifications[0].MemberId);
+    }
+
+    [Fact]
     public async Task A_copy_overwrites_a_row_with_a_later_time()
     {
         await Copy();
@@ -151,6 +173,13 @@ public class FullCopyTests(SqlServerFixture server) : IAsyncLifetime
     {
         await using var db = _database.CreateContext();
         return await FullCopy.RunAsync(_salesforce.CreateClient(), db, Cancel);
+    }
+
+    private async Task Apply(ChangeEvent change, byte replayId)
+    {
+        await using var db = _database.CreateContext();
+        await new ChangeApplier(_salesforce.CreateClient(), db, NullLogger.Instance, Cancel)
+            .ApplyAsync(change, [replayId]);
     }
 
     private async Task<(List<Member> Members, List<Certification> Certifications)> Read()

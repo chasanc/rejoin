@@ -14,9 +14,10 @@ public static class FullCopy
         var certifications = await salesforce.GetCertificationsAsync(cancel);
         var contacts = await salesforce.GetContactsAsync(cancel);
 
-        // A certification without its member was deleted during the copy.
+        // A member deleted during the copy: a new certification is left out, a row keeps its member until the events.
+        var rows = await db.Certifications.ToDictionaryAsync(c => c.SalesforceId, cancel);
         var memberIds = contacts.Select(c => c.Id).ToHashSet();
-        certifications.RemoveAll(c => !memberIds.Contains(c.Member__c));
+        certifications.RemoveAll(c => !memberIds.Contains(c.Member__c) && !rows.ContainsKey(c.Id));
 
         // Each row that Salesforce returns is taken out, so the rows left over are the deleted ones.
         var members = await db.Members.ToDictionaryAsync(m => m.SalesforceId, cancel);
@@ -30,11 +31,11 @@ public static class FullCopy
         foreach (var row in members.Values)
             row.IsDeleted = true;
 
-        var rows = await db.Certifications.ToDictionaryAsync(c => c.SalesforceId, cancel);
         foreach (var record in certifications)
         {
             if (rows.Remove(record.Id, out var row))
-                RowMapper.Apply(record, row);
+                RowMapper.Apply(
+                    memberIds.Contains(record.Member__c) ? record : record with { Member__c = row.MemberId }, row);
             else
                 db.Certifications.Add(RowMapper.Apply(record, null));
         }

@@ -85,6 +85,38 @@ public class InboundStreamTests(SqlServerFixture server) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Changes_made_during_a_full_copy_arrive_with_the_events_after_it()
+    {
+        _salesforce.Certifications.AddRange(
+            [Invented.Certification(1, member: 1), Invented.Certification(2, member: 1)]);
+        var queries = 0;
+        _salesforce.OnQuery = () =>
+        {
+            // The second query reads the contacts, so the certifications are already sent.
+            if (++queries != 2)
+                return;
+            _salesforce.Certifications[0] = _salesforce.Certifications[0] with { Certificate_Type__c = "Silver" };
+            _salesforce.Certifications.RemoveAt(1);
+        };
+        List<(string, bool)>? copied = null;
+        _pubSub.Scripts.Enqueue(async (_, stream) =>
+        {
+            copied = await StoredCertifications();
+            // Certificate_Type__c is field 7.
+            await stream.WriteAsync(Events(
+                CertificationChange(1, "UPDATE", 1, new() { ["Certificate_Type__c"] = "Silver" }, ["0x80"]),
+                CertificationChange(2, "DELETE", 2)));
+        });
+
+        Start();
+        await UntilReplayId(2);
+
+        Assert.Equal([("Gold", false), ("Gold", false)], copied);
+        Assert.Equal([("Silver", false), ("Gold", true)], await StoredCertifications());
+        Assert.Equal(2, _salesforce.QueryTokens.Count);
+    }
+
+    [Fact]
     public async Task An_empty_response_saves_the_latest_replay_id_and_more_events_are_asked_for()
     {
         var refill = new TaskCompletionSource<FetchRequest>();
@@ -329,6 +361,29 @@ public class InboundStreamTests(SqlServerFixture server) : IAsyncLifetime
             Payload = ByteString.CopyFrom(TestEvents.Encode(TestEvents.Contact, changeType, [id], entity: entity)),
         },
     };
+
+    private static ConsumerEvent CertificationChange(
+        byte replayId,
+        string changeType,
+        int number,
+        Dictionary<string, object?>? fields = null,
+        string[]? changed = null) => new()
+    {
+        ReplayId = Id(replayId),
+        Event = new ProducerEvent
+        {
+            SchemaId = "Certification__ChangeEvent",
+            Payload = ByteString.CopyFrom(TestEvents.Encode(
+                TestEvents.Certification, changeType, [Invented.Certification(number, 1).Id], fields, changed)),
+        },
+    };
+
+    private async Task<List<(string, bool)>> StoredCertifications()
+    {
+        await using var db = _database.CreateContext();
+        var rows = await db.Certifications.OrderBy(c => c.SalesforceId).ToListAsync(Cancel);
+        return rows.Select(c => (c.CertificateType, c.IsDeleted)).ToList();
+    }
 
     private InboundWorker Start()
     {
