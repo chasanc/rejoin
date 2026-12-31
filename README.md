@@ -194,6 +194,7 @@ cd dotnet && dotnet test
 
 - Run one copy of the service at a time.
 - Each event is saved on its own, so half of a large Salesforce transaction can be visible for a moment.
+- An incoming event that cannot be read or saved holds up all later changes from Salesforce, because skipping it would lose a change. The status page shows the reason.
 - A full copy holds all records in memory, and is followed by a replay of up to 72 hours of events.
 - Many new records at once are slow, because each one is fetched separately (500 took about 100 seconds).
 - The status page has no login. It is meant for localhost, or in Azure for one IP address.
